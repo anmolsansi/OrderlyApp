@@ -117,6 +117,119 @@ for (const [mode, copy] of [
   });
 }
 
+
+/** Test only: build the actual controller with the SDK boundary aliased to a
+ * deterministic fixture. No production module or runtime flag uses this alias.
+ */
+test.describe('staff workspace fresh access lifecycle', () => {
+  let controllerBundle: string;
+  test.beforeAll(async () => {
+    const { build } = await import('vite');
+    const result = await build({
+      configFile: false,
+      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+      resolve: { alias: { '@clerk/nextjs': resolve(process.cwd(), 'e2e/fixtures/staff-clerk-harness-sdk.tsx') } },
+      build: { write: false, minify: false, lib: {
+        entry: resolve(process.cwd(), 'e2e/fixtures/staff-controller-harness.tsx'),
+        name: 'StaffControllerHarness', formats: ['iife'],
+      } },
+    });
+    const bundles = Array.isArray(result) ? result : [result];
+    const chunks = bundles.flatMap((bundle) => {
+      if (!('output' in bundle)) throw new Error('Expected controller bundle');
+      return bundle.output.filter((entry) => entry.type === 'chunk');
+    });
+    if (chunks.length !== 1 || chunks[0].type !== 'chunk') throw new Error('Expected one controller browser bundle');
+    controllerBundle = chunks[0].code;
+  });
+
+  async function mountController(page: Page) {
+    await page.route('**/synthetic-staff-controller', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html lang="en"><body><main id="staff-harness"></main></body></html>',
+    }));
+    await page.route('**/api/orderly/live/staff/memberships', (route) => route.fulfill({
+      json: { memberships: [
+        { restaurant_id: 'r-one', role: 'owner', version: 1 },
+        { restaurant_id: 'r-two', role: 'cashier', version: 1 },
+      ] },
+    }));
+    await page.goto('/synthetic-staff-controller');
+    await page.addScriptTag({ content: controllerBundle });
+    await page.getByRole('button', { name: 'r-one (Owner)' }).click();
+    await expect(page.getByText('Workspace access probe')).toBeVisible();
+  }
+
+  test('protected operations obtain fresh uncached tokens and fail closed on SDK failure', async ({ page }) => {
+    await mountController(page);
+    const first = await page.evaluate(() => window.rs08Probe.start());
+    await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), first)).toEqual({
+      token: 'synthetic-fresh-2', restaurantId: 'r-one', aborted: false,
+    });
+    const second = await page.evaluate(() => window.rs08Probe.start());
+    await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), second)).toEqual({
+      token: 'synthetic-fresh-3', restaurantId: 'r-one', aborted: false,
+    });
+    const missing = await page.evaluate(() => {
+      window.rs08Probe.nullNext();
+      return window.rs08Probe.start();
+    });
+    await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), missing)).toBeNull();
+    const rejected = await page.evaluate(() => {
+      window.rs08Probe.rejectNext();
+      return window.rs08Probe.start();
+    });
+    await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), rejected)).toBeNull();
+    expect(await page.evaluate(() => window.rs08Probe.calls())).toEqual([true, true, true, true, true]);
+  });
+
+  test('switch aborts issued access, rejects pending tokens and fences old workspace callbacks', async ({ page }) => {
+    await mountController(page);
+    const issued = await page.evaluate(() => window.rs08Probe.start());
+    await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), issued)).toMatchObject({ restaurantId: 'r-one', aborted: false });
+    const held = await page.evaluate(() => {
+      window.rs08Probe.holdNext();
+      return window.rs08Probe.start();
+    });
+    await expect.poll(() => page.evaluate(() => window.rs08Probe.calls().length)).toBe(3);
+    await page.getByRole('button', { name: 'r-two (Cashier)' }).click();
+    await expect(page.getByLabel('Selected restaurant workspace')).toContainText('r-two');
+    expect(await page.evaluate((i) => window.rs08Probe.result(i), issued)).toMatchObject({ aborted: true });
+    await page.evaluate(() => window.rs08Probe.release());
+    await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), held)).toBeNull();
+    const old = await page.evaluate((i) => window.rs08Probe.startOld(i), issued);
+    await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), old)).toBeNull();
+    const next = await page.evaluate(() => window.rs08Probe.start());
+    await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), next)).toMatchObject({ restaurantId: 'r-two', aborted: false });
+  });
+
+  for (const action of ['sign-out', 'identity change'] as const) {
+    test(action + ' invalidates issued and pending workspace access', async ({ page }) => {
+      await mountController(page);
+      const issued = await page.evaluate(() => window.rs08Probe.start());
+      await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), issued)).toMatchObject({ aborted: false });
+      const held = await page.evaluate(() => {
+        window.rs08Probe.holdNext();
+        return window.rs08Probe.start();
+      });
+      await expect.poll(() => page.evaluate(() => window.rs08Probe.calls().length)).toBe(3);
+      if (action === 'sign-out') {
+        await page.getByRole('button', { name: 'Sign out' }).click();
+        await expect(page.getByText('Synthetic signed out')).toBeVisible();
+      } else {
+        await page.evaluate(() => window.rs08Probe.changeIdentity());
+        await expect(page.getByRole('button', { name: 'r-one (Owner)' })).toBeVisible();
+      }
+      await expect(page.getByLabel('Selected restaurant workspace')).toHaveCount(0);
+      expect(await page.evaluate((i) => window.rs08Probe.result(i), issued)).toMatchObject({ aborted: true });
+      await page.evaluate(() => window.rs08Probe.release());
+      await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), held)).toBeNull();
+      const old = await page.evaluate((i) => window.rs08Probe.startOld(i), issued);
+      await expect.poll(() => page.evaluate((i) => window.rs08Probe.result(i), old)).toBeNull();
+    });
+  }
+});
+
 type ClerkIdentity = { email: string; id: string };
 type ClerkFixtures = Record<'owner' | 'other' | 'cashier' | 'empty', ClerkIdentity>;
 const fixtureFile = process.env.RS08_BROWSER_FIXTURES;
