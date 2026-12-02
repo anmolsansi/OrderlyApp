@@ -14,19 +14,19 @@ type Props = {
   onChoose: (restaurantId: string, discardConfirmed: boolean) => void;
   onRetry: () => void;
   onSignOut: () => void;
+  signedIn?: boolean;
   signIn: ReactNode;
   workspace: ReactNode;
 };
 
 /**
- * Isolated presentation preparation. This component has no provider or fetch
- * binding. Only the eventual Clerk/CON-06 controller may supply its state.
+ * Presentation only. The controller supplies the result of the CON-06 read.
  */
 export function StaffSelectionPanel(props: Props) {
   return <StaffSelectionPanelContent key={props.state.generation} {...props} />;
 }
 
-function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signIn, workspace }: Props) {
+function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signedIn, signIn, workspace }: Props) {
   const [pending, setPending] = useState<{ restaurantId: string; scopeKey: number } | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -104,7 +104,7 @@ function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signI
             <button type="button" className="live-primary-action" onClick={confirmSwitch}>Discard changes and switch</button>
           </div>
         )}
-        {state.view !== 'signed_out' && state.view !== 'loading' && (
+        {state.view !== 'signed_out' && (state.view !== 'loading' || signedIn) && (
           <button type="button" className="live-primary-action" style={{ marginBlockStart: '1rem' }} onClick={onSignOut}>Sign out</button>
         )}
       </div>

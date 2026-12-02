@@ -152,7 +152,7 @@ export function staffSelectionView(state: StaffSelectionState): StaffSelectionVi
 }
 
 /**
- * CON-06 own-membership read for the future staff-only Clerk controller.
+ * CON-06 own-membership read for the staff-only Clerk controller.
  * The caller must reset selection before loading and invalidate/abort on
  * identity changes and sign-out. No credentials are accepted from storage.
  */
