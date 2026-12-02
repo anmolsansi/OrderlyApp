@@ -1,5 +1,5 @@
-/** CON-08 preparation: pure, memory-only presentation state; not authorization.
- * No transport, storage, SDK, or runtime fixture fallback is used here.
+/** CON-08 memory-only presentation state and bounded same-origin membership read.
+ * No persistent storage, SDK binding or runtime fixture fallback; not authorization.
  */
 export type StaffRole = 'owner' | 'order_staff' | 'cashier';
 export type StaffMembership = Readonly<{
@@ -149,4 +149,57 @@ export function staffSelectionView(state: StaffSelectionState): StaffSelectionVi
     activeRole: session.role,
     dirty: session.status === 'ready' && state.dirty,
   };
+}
+
+/**
+ * CON-06 own-membership read for the future staff-only Clerk controller.
+ * The caller must reset selection before loading and invalidate/abort on
+ * identity changes and sign-out. No credentials are accepted from storage.
+ */
+export async function loadStaffSelection(
+  loading: StaffSelectionState,
+  getToken: () => Promise<string | null>,
+  signal: AbortSignal,
+): Promise<StaffSelectionState | null> {
+  if (loading.view !== 'loading' || signal.aborted) return null;
+  const fail = (reason: 'denied' | 'unavailable') =>
+    failStaffMemberships(loading, loading.generation, reason);
+  try {
+    const token = await getToken();
+    if (signal.aborted) return null;
+    // A signed-in SDK that cannot supply a session token is unavailable;
+    // only the SDK identity lifecycle may determine that it is signed out.
+    if (!isToken(token)) return fail('unavailable');
+    const response = await fetch('/api/orderly/live/staff/memberships', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      credentials: 'omit',
+      mode: 'same-origin',
+      redirect: 'error',
+      cache: 'no-store',
+      signal,
+    });
+    if (signal.aborted) return null;
+    if (response.status === 401 || response.status === 403) return fail('denied');
+    if (response.status !== 200 ||
+        response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return fail('unavailable');
+    }
+    const payload: unknown = await response.json();
+    if (signal.aborted) return null;
+    return resolveStaffMemberships(loading, loading.generation, token, payload);
+  } catch {
+    // Do not surface provider errors, headers, response bodies or tokens.
+    return signal.aborted ? null : fail('unavailable');
+  }
+}
+
+/** Apply a completed load only while its identity generation is still current. */
+export function applyStaffSelectionLoad(
+  current: StaffSelectionState,
+  completed: StaffSelectionState | null,
+): StaffSelectionState {
+  if (!completed || current.view !== 'loading' ||
+      current.generation !== completed.generation || current.scopeKey !== completed.scopeKey) return current;
+  return completed;
 }
