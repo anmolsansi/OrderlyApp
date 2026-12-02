@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 // RS-08: read-only, redacted configuration preflight. No network or DB access.
+import process from 'node:process';
+import { Buffer } from 'node:buffer';
+import { URL } from 'node:url';
+import { log } from 'node:console';
+
 const env = process.env;
 const checks = [];
 const check = (name, valid) => checks.push({ name, valid: Boolean(valid) });
@@ -42,6 +47,6 @@ check('ORDERLY_ENVIRONMENT: not production',
   !env.ORDERLY_ENVIRONMENT || ['development', 'test'].includes(env.ORDERLY_ENVIRONMENT));
 check('ORDERLY_LIVE_ENABLED: disabled for configuration preflight',
   !env.ORDERLY_LIVE_ENABLED || env.ORDERLY_LIVE_ENABLED === '0');
-for (const { name, valid } of checks) console.log((valid ? 'PASS ' : 'FAIL ') + name);
+for (const { name, valid } of checks) log((valid ? 'PASS ' : 'FAIL ') + name);
 if (checks.some(({ valid }) => !valid)) process.exitCode = 1;
-else console.log('Configuration shape passed. Real provider, HTTPS, database and staff-route validation remain pending.');
+else log('Configuration shape passed. Real provider, HTTPS, database and staff-route validation remain pending.');

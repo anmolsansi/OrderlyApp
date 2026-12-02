@@ -16,7 +16,7 @@ const config = {
   ORDERLY_ENVIRONMENT: 'development',
   ORDERLY_LIVE_ENABLED: '0',
 };
-function run(overrides: Record<string, string> = {}) {
+function run(overrides: Partial<Record<string, string>> = {}) {
   // Do not inherit local credentials or load a real .env.local in CI.
   const result = spawnSync(process.execPath, [join(process.cwd(), 'scripts', 'check-staff-development.mjs')], {
     env: { ...config, ...overrides }, encoding: 'utf8',

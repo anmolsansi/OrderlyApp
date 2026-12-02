@@ -1,4 +1,4 @@
-/** CON-08 memory-only presentation state and bounded same-origin membership read.
+/** CON-08 memory-only presentation state and same-origin membership read.
  * No persistent storage, SDK binding or runtime fixture fallback; not authorization.
  */
 export type StaffRole = 'owner' | 'order_staff' | 'cashier';
