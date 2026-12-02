@@ -19,7 +19,7 @@ const config = {
 function run(overrides: Partial<Record<string, string>> = {}) {
   // Do not inherit local credentials or load a real .env.local in CI.
   const result = spawnSync(process.execPath, [join(process.cwd(), 'scripts', 'check-staff-development.mjs')], {
-    env: { ...config, ...overrides }, encoding: 'utf8',
+    env: { ...config, ...overrides, NODE_ENV: 'test' }, encoding: 'utf8',
   });
   const output = result.stdout + result.stderr;
   expect(output).not.toContain(secret);
