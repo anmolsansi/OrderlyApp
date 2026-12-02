@@ -643,10 +643,10 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-07
 
-- [ ] **RS-08.01** — Install @clerk/nextjs compatible with current Next/React and lock it, without unrelated upgrades.
-- [ ] **RS-08.02** — Keep Clerk provider confined to staff subtree so guest ordering does not depend on identity provider availability.
-- [ ] **RS-08.03** — Load memberships after sign-in; show denied/empty state with owner-contact guidance; discard staff data on sign-out or restaurant change.
-- [ ] **RS-08.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
+- [x] **RS-08.01** — Install @clerk/nextjs compatible with current Next/React and lock it, without unrelated upgrades.
+- [x] **RS-08.02** — Keep Clerk provider confined to staff subtree so guest ordering does not depend on identity provider availability.
+- [x] **RS-08.03** — Load memberships after sign-in; show denied/empty state with owner-contact guidance; discard staff data on sign-out or restaurant change.
+- [x] **RS-08.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
 - [ ] **RS-08.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
 
 **Then:** proceed to [RS-10](#run-rs-10) when ready, or choose another dependency-ready task while blocked.
