@@ -888,6 +888,8 @@ Start in the owned test file where one is listed. For a document or rehearsal, u
 
 **Merged; hosted guest smoke, backend denial and owner handoff open.** Implementation. Entry gates: RF-05, RS-01, RS-07. Keep the integrated evidence; reopen only a named outstanding criterion.
 
+**December 4 evidence refresh.** Current inspected main `a90ff3862e8959cadfdef481364790c6a94a5329` changes only this roadmap since the RS-08 merge; [main CI 47090889901](https://github.com/anmolsansi/OrderlyApp/actions/runs/47090889901) passed 7/7 and Vercel reports READY for that revision. No new hosted smoke result is established. See [current RS-08 closeout packet](docs/tickets/restaurant-service/RS-08.md). Preserve the pinned reviewed source links below.
+
 **Next action for Intern A and the operator.** Open [#92](https://github.com/anmolsansi/OrderlyApp/issues/92) and the [integrated run](https://github.com/anmolsansi/OrderlyApp/actions/runs/46932782687). Capture revision, timestamp and response for the guest catalog browse, staff unavailable screen and credential-free own-membership read. Require visible catalog data and the disabled/denied API outcome from the gateway contract. If the guest request times out, capture the request ID and first failing hop; assign a linked recovery task. Send passing evidence and residual risks to Anmol for the explicit CON-08 consumer, scope and expiry decision. No flag changes are part of the check.
 
 ##### First check
