@@ -374,6 +374,8 @@ Snapshot JSON is strictly validated, containing campaign version/channel/content
 
 ##### CON-08 — Provide staff sign-in and active restaurant selection
 
+**Status note (2026-12-04; no contract shape change):** merged via #96 at `504e8b54c2b9db9385e7fa49f08fb46af288404c`; [integrated CI](https://github.com/anmolsansi/OrderlyApp/actions/runs/46932782687) passed 7/7. Scoped RS-10 consumption remains pending hosted regression/denial evidence and explicit owner handoff; independent acceptance and formal freeze remain pending. See [RS-08 closeout](../tickets/restaurant-service/RS-08.md).
+
 - **Provider / source-of-truth owner:** RS-08 (web-auth); source: **CREATE** `app/staff/sign-in/page.tsx`.
 - **Consumers:** RS-40.
 - **Type:** UI state/component.
