@@ -639,7 +639,7 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 <a id="run-rs-08"></a>
 #### Step 15 — RS-08: Provide staff sign-in and active restaurant selection
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-08.md). **Status:** Not completed.
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-08.md). **Status:** Merged implementation; technical closeout pending. [Integrated CI 46932782687](https://github.com/anmolsansi/OrderlyApp/actions/runs/46932782687) and [latest inspected main CI 47090889901](https://github.com/anmolsansi/OrderlyApp/actions/runs/47090889901) passed 7/7. Retest guest catalog and hosted staff fail-closed/anonymous membership denial, record owner containment confirmation and explicit scoped CON-08 handoff. See current packet reconciliation. Independent acceptance/freeze remain deferred; do not start RS-10 until the technical handoff.
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-07
 
