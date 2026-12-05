@@ -17,6 +17,7 @@ import {
   submitCheckoutOrder,
 } from '../lib/api';
 import { restaurants } from '../lib/mock-data';
+import { MAX_CATALOG_RESPONSE_BYTES } from '../lib/catalog-response';
 import type { CartItem, CheckoutDetails, CheckoutRecovery, OrderSubmission } from '../lib/types';
 
 const cartItem: CartItem = {
@@ -890,5 +891,94 @@ describe('guest catalog cold-start recovery', () => {
     const reset = resetGuestSession();
     await vi.advanceTimersByTimeAsync(5_001);
     await expect(reset).resolves.toBe(false);
+  });
+});
+
+describe('guest catalog response body budget', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it('times out a stalled body at 30s without retrying', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({ cancel });
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
+    const pending = fetchRestaurants();
+    await vi.advanceTimersByTimeAsync(30_001);
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'network_timeout' } });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads and validates a complete delayed catalog body within 30s', async () => {
+    vi.useFakeTimers();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        setTimeout(() => {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify([canonicalRestaurant])));
+          controller.close();
+        }, 29_000);
+      },
+    });
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
+    const pending = fetchRestaurants();
+    await vi.advanceTimersByTimeAsync(29_000);
+    await expect(pending).resolves.toMatchObject({ ok: true, data: [{ id: 'fixture-r1' }] });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a stalled shared body only when the final caller aborts', async () => {
+    const first = new AbortController();
+    const second = new AbortController();
+    const cancel = vi.fn();
+    let started!: () => void;
+    const reading = new Promise<void>(resolve => { started = resolve; });
+    const stream = new ReadableStream<Uint8Array>({ pull() { started(); }, cancel }, { highWaterMark: 0 });
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
+    const a = fetchRestaurants({ signal: first.signal });
+    const b = fetchRestaurants({ signal: second.signal });
+    await reading;
+    first.abort();
+    await expect(a).resolves.toMatchObject({ ok: false, error: { code: 'request_aborted' } });
+    expect(cancel).not.toHaveBeenCalled();
+    second.abort();
+    await expect(b).resolves.toMatchObject({ ok: false, error: { code: 'request_aborted' } });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an oversized body without retry or mock fallback', async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(MAX_CATALOG_RESPONSE_BYTES));
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel,
+    });
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
+    await expect(fetchRestaurants()).resolves.toMatchObject({ ok: false, error: { code: 'invalid_response' } });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry when a delayed error body exhausts the shared retry budget', async () => {
+    vi.useFakeTimers();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        setTimeout(() => {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify({ error: { code: 'upstream_timeout', message: 'API request timed out' } })));
+          controller.close();
+        }, 25_000);
+      },
+    });
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream, { status: 504 }));
+    const pending = fetchRestaurants();
+    await vi.advanceTimersByTimeAsync(29_000);
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { status: 504, code: 'upstream_timeout' } });
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
