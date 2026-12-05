@@ -285,6 +285,7 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<NextR
   } else {
     request.signal?.addEventListener('abort', abortFromCaller, { once: true });
   }
+  const deadlineAt = Date.now() + timeoutMs;
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
@@ -325,6 +326,10 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<NextR
       : matchedLive && upstream.body !== null
         ? await upstream.arrayBuffer()
         : upstream.body;
+    if (catalogRead) {
+      if (Date.now() >= deadlineAt) controller.abort();
+      controller.signal.throwIfAborted();
+    }
     return new NextResponse(responseBody, {
       status: upstream.status,
       headers: responseHeaders,
