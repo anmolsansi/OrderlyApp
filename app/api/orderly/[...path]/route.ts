@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readCatalogResponseBody } from '../../../../lib/catalog-response';
 
 export const maxDuration = 30;
 
@@ -275,9 +276,8 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<NextR
     }
   }
 
-  const timeoutMs = isGuestCatalogRead(path, request.method)
-    ? CATALOG_UPSTREAM_TIMEOUT_MS
-    : UPSTREAM_TIMEOUT_MS;
+  const catalogRead = isGuestCatalogRead(path, request.method);
+  const timeoutMs = catalogRead ? CATALOG_UPSTREAM_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS;
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort();
   if (request.signal?.aborted) {
@@ -320,15 +320,17 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<NextR
 
     // Live APIs return bounded JSON DTOs. Read them while the abort timer is
     // still active so a stalled body yields 504, not a partial success.
-    const responseBody = matchedLive && upstream.body !== null
-      ? await upstream.arrayBuffer()
-      : upstream.body;
+    const responseBody = catalogRead
+      ? await readCatalogResponseBody(upstream, controller.signal)
+      : matchedLive && upstream.body !== null
+        ? await upstream.arrayBuffer()
+        : upstream.body;
     return new NextResponse(responseBody, {
       status: upstream.status,
       headers: responseHeaders,
     });
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
+    if ((catalogRead && controller.signal.aborted) || (error instanceof Error && error.name === 'AbortError')) {
       return errorResponse(504, 'upstream_timeout', 'API request timed out');
     }
     return errorResponse(502, 'upstream_unavailable', 'API is unavailable');
