@@ -1,4 +1,5 @@
 import { restaurants as localDemoRestaurants } from './mock-data';
+import { CatalogResponseTooLarge, readCatalogResponseBody } from './catalog-response';
 import type {
   ApiErrorKind,
   ApiFailure,
@@ -20,11 +21,22 @@ import type {
 
 const API_BASE_URL = '/api/orderly';
 const API_TIMEOUT_MS = 5_000;
+const CATALOG_TIMEOUT_MS = 30_000;
+const CATALOG_RETRY_BACKOFF_MS = 1_000;
+const CATALOG_MIN_RETRY_BUDGET_MS = 5_000;
 export const CHECKOUT_RECOVERY_STORAGE_KEY = 'orderlyapp.marketplace.checkoutRecovery.v1';
 let sessionBootstrap: Promise<ApiResult<true>> | undefined;
 let cartMutationTail: Promise<void> = Promise.resolve();
 let guestScope = new AbortController();
 let resettingGuest = false;
+
+interface InFlightCatalogRead<T> {
+  controller: AbortController;
+  subscribers: Set<symbol>;
+  promise: Promise<ApiResult<T>>;
+}
+
+const inFlightCatalogReads = new Map<string, InFlightCatalogRead<unknown>>();
 
 class ApiTransportError extends Error {
   constructor(public readonly code: 'request_aborted' | 'network_timeout' | 'network_error', message: string) {
@@ -61,29 +73,48 @@ function transportFailure(error: unknown): ApiFailure {
   return failure('network', 'network_error', 'The API could not be reached');
 }
 
-async function fetchApi(input: string, init: RequestInit = {}): Promise<Response> {
+async function fetchApi(input: string, init?: RequestInit, timeoutMs?: number): Promise<Response>;
+async function fetchApi<T>(input: string, init: RequestInit, timeoutMs: number, consume: (response: Response, signal: AbortSignal) => Promise<T>): Promise<T>;
+async function fetchApi<T>(
+  input: string, init: RequestInit = {}, timeoutMs = API_TIMEOUT_MS,
+  consume?: (response: Response, signal: AbortSignal) => Promise<T>,
+): Promise<Response | T> {
+  if (init.signal?.aborted) {
+    throw new ApiTransportError('request_aborted', 'Request aborted');
+  }
+  if (timeoutMs <= 0) {
+    throw new ApiTransportError('network_timeout', 'Request timed out');
+  }
+
   const controller = new AbortController();
   const externalSignal = init.signal ?? undefined;
   let timedOut = false;
   const abortFromCaller = () => controller.abort();
 
-  if (externalSignal?.aborted) {
-    controller.abort();
-  } else {
-    externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  }
+  externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
 
+  const deadlineAt = Date.now() + timeoutMs;
   const timeoutId = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, API_TIMEOUT_MS);
+  }, timeoutMs);
 
   try {
-    return await fetch(input, {
+    const response = await fetch(input, {
       ...init,
       credentials: 'same-origin',
       signal: controller.signal,
     });
+    if (!consume) return response;
+    const result = await consume(response, controller.signal);
+    // Synchronous JSON/DTO validation can delay the timer callback.
+    if (externalSignal?.aborted) controller.abort();
+    if (Date.now() >= deadlineAt) {
+      timedOut = true;
+      controller.abort();
+    }
+    controller.signal.throwIfAborted();
+    return result;
   } catch (error) {
     if (controller.signal.aborted) {
       if (externalSignal?.aborted) throw new ApiTransportError('request_aborted', 'Request aborted');
@@ -198,6 +229,7 @@ async function requestJson<T>(
   parser: (payload: unknown) => T | undefined,
   init: RequestInit = {},
   protectedRequest = false,
+  timeoutMs = API_TIMEOUT_MS,
 ): Promise<ApiResult<T>> {
   const scope = guestScope;
   let responseResult: ApiResult<Response>;
@@ -205,7 +237,7 @@ async function requestJson<T>(
     responseResult = await fetchProtectedResponse(input, init);
   } else {
     try {
-      responseResult = success(await fetchApi(input, init));
+      responseResult = success(await fetchApi(input, init, timeoutMs));
     } catch (error) {
       responseResult = transportFailure(error);
     }
@@ -216,6 +248,9 @@ async function requestJson<T>(
   if (!response.ok) return parseErrorResponse(response);
 
   const payload = await readJson(response);
+  if (init.signal?.aborted) {
+    return failure('network', 'request_aborted', 'Request was superseded by a newer action');
+  }
   if (protectedRequest && scope.signal.aborted) {
     return failure('network', 'request_aborted', 'Request was superseded by a guest session reset');
   }
@@ -226,6 +261,150 @@ async function requestJson<T>(
     });
   }
   return success(parsed);
+}
+
+async function requestCatalogJson<T>(
+  url: string, parser: (payload: unknown) => T | undefined, signal: AbortSignal, timeoutMs: number,
+): Promise<ApiResult<T>> {
+  try {
+    return await fetchApi(url, { cache: 'no-store', signal }, timeoutMs, async (response, bodySignal) => {
+      const requestId = response.headers.get('x-request-id') ?? undefined;
+      let bytes: ArrayBuffer | null;
+      try {
+        bytes = await readCatalogResponseBody(response, bodySignal);
+      } catch (error) {
+        if (error instanceof CatalogResponseTooLarge) {
+          return failure('server', 'invalid_response', 'The API returned an unexpected response shape', { requestId });
+        }
+        throw error;
+      }
+      const buffered = new Response(bytes, { status: response.status, headers: response.headers });
+      if (!response.ok) return parseErrorResponse(buffered);
+      const parsed = parser(await readJson(buffered));
+      return parsed === undefined
+        ? failure('server', 'invalid_response', 'The API returned an unexpected response shape', { requestId })
+        : success(parsed);
+    });
+  } catch (error) {
+    return transportFailure(error);
+  }
+}
+
+function isRetryableCatalogFailure(result: ApiFailure): boolean {
+  if (result.kind === 'network' && result.error.code === 'network_error') return true;
+  return result.error.status === 502 || result.error.status === 504;
+}
+
+function waitWithAbort(delayMs: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, delayMs);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function runCatalogRequest<T>(
+  url: string,
+  parser: (payload: unknown) => T | undefined,
+  signal: AbortSignal,
+): Promise<ApiResult<T>> {
+  const deadlineAt = Date.now() + CATALOG_TIMEOUT_MS;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const remainingMs = deadlineAt - Date.now();
+    if (signal.aborted) {
+      return failure('network', 'request_aborted', 'Request was superseded by a newer action');
+    }
+    if (remainingMs <= 0) {
+      return failure('network', 'network_timeout', 'The API request timed out');
+    }
+
+    const result = await requestCatalogJson(url, parser, signal, remainingMs);
+    if (result.ok || signal.aborted || result.error.code === 'request_aborted') {
+      return result;
+    }
+    if (attempt >= 1 || !isRetryableCatalogFailure(result)) {
+      return result;
+    }
+
+    const remainingAfterBackoff = deadlineAt - Date.now() - CATALOG_RETRY_BACKOFF_MS;
+    if (remainingAfterBackoff < CATALOG_MIN_RETRY_BUDGET_MS) {
+      return result;
+    }
+
+    const continued = await waitWithAbort(CATALOG_RETRY_BACKOFF_MS, signal);
+    if (!continued) {
+      return failure('network', 'request_aborted', 'Request was superseded by a newer action');
+    }
+  }
+  return failure('network', 'network_timeout', 'The API request timed out');
+}
+
+function fetchCatalogRead<T>(
+  url: string,
+  parser: (payload: unknown) => T | undefined,
+  externalSignal?: AbortSignal,
+): Promise<ApiResult<T>> {
+  if (externalSignal?.aborted) {
+    return Promise.resolve(failure('network', 'request_aborted', 'Request was superseded by a newer action'));
+  }
+
+  let entry = inFlightCatalogReads.get(url) as InFlightCatalogRead<T> | undefined;
+  const subscriberId = Symbol();
+
+  if (!entry) {
+    const controller = new AbortController();
+    const subscribers = new Set<symbol>([subscriberId]);
+    const created: InFlightCatalogRead<T> = {
+      controller,
+      subscribers,
+      promise: Promise.resolve(failure('network', 'network_error', 'Pending')),
+    };
+    created.promise = runCatalogRequest(url, parser, controller.signal).finally(() => {
+      if (inFlightCatalogReads.get(url) === created) {
+        inFlightCatalogReads.delete(url);
+      }
+    });
+    inFlightCatalogReads.set(url, created as InFlightCatalogRead<unknown>);
+    entry = created;
+  } else {
+    entry.subscribers.add(subscriberId);
+  }
+
+  const activeEntry = entry;
+  return new Promise<ApiResult<T>>(resolve => {
+    let settled = false;
+    const cleanup = () => {
+      activeEntry.subscribers.delete(subscriberId);
+      externalSignal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (activeEntry.subscribers.size === 0) {
+        activeEntry.controller.abort();
+        if (inFlightCatalogReads.get(url) === activeEntry) {
+          inFlightCatalogReads.delete(url);
+        }
+      }
+      resolve(failure('network', 'request_aborted', 'Request was superseded by a newer action'));
+    };
+
+    externalSignal?.addEventListener('abort', onAbort, { once: true });
+    void activeEntry.promise.then(result => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    });
+  });
 }
 
 function normalizeModifierGroup(input: unknown): ModifierGroup | undefined {
@@ -544,10 +723,10 @@ export function getApiBaseUrl(): string {
 
 export async function fetchRestaurants(options: { signal?: AbortSignal } = {}): Promise<ApiResult<Restaurant[]>> {
   if (getOrderlyDataMode() === 'local_demo') return success(localDemoRestaurants);
-  return requestJson(
+  return fetchCatalogRead(
     `${getApiBaseUrl()}/restaurants`,
     normalizeRestaurantList,
-    { cache: 'no-store', signal: options.signal },
+    options.signal,
   );
 }
 
@@ -558,10 +737,10 @@ export async function fetchRestaurant(restaurantId: string, options: { signal?: 
       ? success(restaurant)
       : failure('validation', 'restaurant_not_found', 'Restaurant was not found');
   }
-  return requestJson(
+  return fetchCatalogRead(
     `${getApiBaseUrl()}/restaurants/${encodeURIComponent(restaurantId)}`,
     normalizeRestaurant,
-    { cache: 'no-store', signal: options.signal },
+    options.signal,
   );
 }
 

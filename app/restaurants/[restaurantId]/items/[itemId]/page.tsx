@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { MarketplaceNav } from '@/app/components/MarketplaceNav';
+import { CatalogLoadingNotice, useSlowCatalogNotice } from '@/app/components/CatalogLoadingNotice';
 import { fetchRestaurant, fetchRevisionedCart, getOrderlyDataMode, saveRevisionedCart } from '@/lib/api';
 import {
   canAddItemToCart,
@@ -42,6 +43,7 @@ export default function ItemCustomizationPage() {
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [replacementIntent, setReplacementIntent] = useState<ReplacementIntent>();
+  const slowLoading = useSlowCatalogNotice(loading, `${params.restaurantId}:${params.itemId}`);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -195,7 +197,14 @@ export default function ItemCustomizationPage() {
   }
 
   if (loading) {
-    return <main className="marketplace-page"><div className="container"><MarketplaceNav active="Menu" /><section className="card discovery-state-card"><div><h1>Loading item</h1><p>Checking the selected catalog source.</p></div></section></div></main>;
+    return (
+      <main className="marketplace-page">
+        <div className="container">
+          <MarketplaceNav active="Menu" />
+          <CatalogLoadingNotice defaultTitle="Loading item" slow={slowLoading} headingLevel="h1" />
+        </div>
+      </main>
+    );
   }
 
   if (!restaurant || !item) {

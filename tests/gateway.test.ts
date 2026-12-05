@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import liveFixture from './fixtures/restaurant-service/v1.json';
 import gatewayFixture from './fixtures/restaurant-service/gateway-v1.json';
 import { NextRequest } from 'next/server';
-import { DELETE, GET, POST, PUT, PATCH, OPTIONS } from '../app/api/orderly/[...path]/route';
+import { MAX_CATALOG_RESPONSE_BYTES } from '../lib/catalog-response';
+import { DELETE, GET, POST, PUT, PATCH, OPTIONS, maxDuration } from '../app/api/orderly/[...path]/route';
 
 type Handler = typeof GET | typeof POST | typeof PUT | typeof DELETE;
 type GatewayRequestInit = { headers?: HeadersInit; body?: BodyInit };
@@ -451,5 +452,164 @@ describe('CON-07 bounded transport regression', () => {
   it('ensures route and shared wire fixtures cannot silently become empty', () => {
     expect(gatewayFixture.routes).toHaveLength(43);
     expect(liveFixture.wire_cases.filter(vector => vector.path.startsWith('/v1/live/') && !vector.path.startsWith('/v1/live/demo/')).length).toBeGreaterThanOrEqual(25);
+  });
+});
+
+describe('guest catalog cold-start deadline policy', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    delete process.env.ORDERLY_API_ORIGIN;
+  });
+
+  function mockDelayedUpstream(delayMs: number, body = '[]') {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        resolve(new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }));
+      }, delayMs);
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(new DOMException('aborted', 'AbortError'));
+      }, { once: true });
+    }));
+  }
+
+  it('configures explicit 30s route segment headroom above the 25s catalog deadline', () => {
+    expect(maxDuration).toBe(30);
+  });
+
+  it.each([
+    'restaurants',
+    'restaurants/marios-pizza',
+  ])('allows read-only guest catalog GET %s arriving after 5s within the 25s gateway deadline', async path => {
+    vi.useFakeTimers();
+    process.env.ORDERLY_API_ORIGIN = 'https://api.orderly.test';
+    const spy = mockDelayedUpstream(12_000, path === 'restaurants' ? '[]' : '{}');
+
+    const pending = call(GET, 'GET', path);
+    await vi.advanceTimersByTimeAsync(12_000);
+    const response = await pending;
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns 504 upstream_timeout when guest catalog exceeds the 25s gateway deadline', async () => {
+    vi.useFakeTimers();
+    process.env.ORDERLY_API_ORIGIN = 'https://api.orderly.test';
+    const spy = mockDelayedUpstream(30_000);
+
+    const pending = call(GET, 'GET', 'restaurants');
+    await vi.advanceTimersByTimeAsync(24_999);
+    await vi.advanceTimersByTimeAsync(2);
+    const response = await pending;
+
+    expect(response.status).toBe(504);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'upstream_timeout' } });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [GET, 'GET', 'cart'],
+    [GET, 'GET', 'orders'],
+    [GET, 'GET', 'live/staff/memberships'],
+    [GET, 'GET', 'live/restaurants/r-demo/menu'],
+    [POST, 'POST', 'session'],
+    [PUT, 'PUT', 'cart'],
+    [POST, 'POST', 'orders'],
+  ] as const)('preserves the 5s upstream timeout for %s %s %s', async (handler, method, path) => {
+    vi.useFakeTimers();
+    process.env.ORDERLY_API_ORIGIN = 'https://api.orderly.test';
+    const spy = mockDelayedUpstream(10_000, '{}');
+
+    const pending = call(handler, method, path, method === 'PUT' ? { body: '{"expected_revision":0,"items":[]}' } : undefined);
+    await vi.advanceTimersByTimeAsync(5_001);
+    const response = await pending;
+
+    expect(response.status).toBe(504);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'upstream_timeout' } });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('guest catalog complete body deadline', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    delete process.env.ORDERLY_API_ORIGIN;
+  });
+
+  it('returns 504 when headers arrive but body stalls beyond 25s', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({ cancel });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
+    const pending = call(GET, 'GET', 'restaurants');
+    await vi.advanceTimersByTimeAsync(25_001);
+    const response = await pending;
+    expect(response.status).toBe(504);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'upstream_timeout' } });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the complete catalog body and safe headers within 25s', async () => {
+    vi.useFakeTimers();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        setTimeout(() => {
+          controller.enqueue(new TextEncoder().encode('[]'));
+          controller.close();
+        }, 24_000);
+      },
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream, {
+      headers: { 'content-type': 'application/json', 'x-request-id': 'catalog-test', 'x-private-header': 'not-forwarded' },
+    }));
+    const pending = call(GET, 'GET', 'restaurants');
+    await vi.advanceTimersByTimeAsync(24_000);
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-request-id')).toBe('catalog-test');
+    expect(response.headers.get('x-private-header')).toBeNull();
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toEqual([]);
+  });
+
+  it('cancels upstream body consumption on caller abort', async () => {
+    const caller = new AbortController();
+    const cancel = vi.fn();
+    let started!: () => void;
+    const reading = new Promise<void>(resolve => { started = resolve; });
+    const stream = new ReadableStream<Uint8Array>({ pull() { started(); }, cancel }, { highWaterMark: 0 });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
+    const pending = GET(new NextRequest('https://orderly.test/api/orderly/restaurants', { signal: caller.signal }), context('restaurants'));
+    await reading;
+    caller.abort();
+    const response = await pending;
+    expect(response.status).toBe(504);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an oversized chunked body even with a misleading Content-Length', async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(MAX_CATALOG_RESPONSE_BYTES));
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel,
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream, { headers: { 'content-length': '1' } }));
+    const response = await call(GET, 'GET', 'restaurants');
+    expect(response.status).toBe(502);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'upstream_unavailable' } });
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });

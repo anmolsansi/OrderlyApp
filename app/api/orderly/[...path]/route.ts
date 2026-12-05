@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readCatalogResponseBody } from '../../../../lib/catalog-response';
+
+export const maxDuration = 30;
 
 const MAX_BODY_BYTES = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 5_000;
+const CATALOG_UPSTREAM_TIMEOUT_MS = 25_000;
 const SAFE_RESPONSE_HEADERS = ['content-type', 'x-request-id'] as const;
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
 
@@ -123,6 +127,10 @@ function normalizedPath(segments: string[]): string | undefined {
 
 function routeAllowed(path: string, method: string): boolean {
   return ALLOWED_ROUTES.some(route => route.pattern.test(path) && route.methods.has(method));
+}
+
+function isGuestCatalogRead(path: string, method: string): boolean {
+  return method === 'GET' && (path === 'restaurants' || /^restaurants\/[A-Za-z0-9._~-]+$/.test(path));
 }
 
 function sameOriginAllowed(request: NextRequest, publicOrigin: string): boolean {
@@ -268,8 +276,17 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<NextR
     }
   }
 
+  const catalogRead = isGuestCatalogRead(path, request.method);
+  const timeoutMs = catalogRead ? CATALOG_UPSTREAM_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  const abortFromCaller = () => controller.abort();
+  if (request.signal?.aborted) {
+    controller.abort();
+  } else {
+    request.signal?.addEventListener('abort', abortFromCaller, { once: true });
+  }
+  const deadlineAt = Date.now() + timeoutMs;
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const upstream = await fetch(target, {
@@ -304,20 +321,27 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<NextR
 
     // Live APIs return bounded JSON DTOs. Read them while the abort timer is
     // still active so a stalled body yields 504, not a partial success.
-    const responseBody = matchedLive && upstream.body !== null
-      ? await upstream.arrayBuffer()
-      : upstream.body;
+    const responseBody = catalogRead
+      ? await readCatalogResponseBody(upstream, controller.signal)
+      : matchedLive && upstream.body !== null
+        ? await upstream.arrayBuffer()
+        : upstream.body;
+    if (catalogRead) {
+      if (Date.now() >= deadlineAt) controller.abort();
+      controller.signal.throwIfAborted();
+    }
     return new NextResponse(responseBody, {
       status: upstream.status,
       headers: responseHeaders,
     });
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
+    if ((catalogRead && controller.signal.aborted) || (error instanceof Error && error.name === 'AbortError')) {
       return errorResponse(504, 'upstream_timeout', 'API request timed out');
     }
     return errorResponse(502, 'upstream_unavailable', 'API is unavailable');
   } finally {
     clearTimeout(timeout);
+    request.signal?.removeEventListener('abort', abortFromCaller);
   }
 }
 

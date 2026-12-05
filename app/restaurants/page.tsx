@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { use, useEffect, useMemo, useState } from 'react';
 import { MarketplaceNav } from '@/app/components/MarketplaceNav';
+import { CatalogLoadingNotice, useSlowCatalogNotice } from '@/app/components/CatalogLoadingNotice';
 import { fetchRestaurants, getOrderlyDataMode } from '@/lib/api';
 import { discoveryCuisineFilters, discoveryMockStates, filterRestaurants, quickFilters } from '@/lib/marketplace';
 import type { RestaurantSort } from '@/lib/marketplace';
@@ -29,6 +30,7 @@ export default function RestaurantsPage({ searchParams }: RestaurantsPageProps) 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [reloadKey, setReloadKey] = useState(0);
+  const slowLoading = useSlowCatalogNotice(loading, reloadKey);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -160,7 +162,7 @@ export default function RestaurantsPage({ searchParams }: RestaurantsPageProps) 
               <div>
                 <span className="kicker">Restaurant list</span>
                 <h2>{query ? `Search results for “${query}”` : 'Pizza restaurants near you'}</h2>
-                <p>{error ? 'Catalog unavailable' : `${matchingRestaurants.length} matching restaurants · sorted by ${sortLabels[activeSort]}`}</p>
+                <p>{error ? 'Catalog unavailable' : loading ? (slowLoading ? 'Waking catalog service…' : 'Loading restaurants…') : `${matchingRestaurants.length} matching restaurants · sorted by ${sortLabels[activeSort]}`}</p>
               </div>
               <form className="search-panel compact-search" action={routes.restaurants()} role="search">
                 <input aria-label="Search pizza restaurants and menu items" type="search" name="query" placeholder="Search again" defaultValue={query} />
@@ -177,6 +179,7 @@ export default function RestaurantsPage({ searchParams }: RestaurantsPageProps) 
 
             {loading && (
               <div className="restaurant-results-list" aria-label="Loading restaurants">
+                <CatalogLoadingNotice defaultTitle="Loading restaurants" slow={slowLoading} compact />
                 {[0, 1, 2].map(index => (
                   <div className="card loading-preview-card" key={index}>
                     {discoveryMockStates.loadingRows.map(row => <span className="skeleton-line" style={{ width: row.width }} key={row.id} />)}
