@@ -29,13 +29,14 @@ Implemented on branch `fix/guest-catalog-cold-start-recovery`:
    - Exported `export const maxDuration = 30;` (verified within Vercel Hobby Plan 300s/60s limits).
    - `CATALOG_UPSTREAM_TIMEOUT_MS = 25_000` applies **strictly** to `isGuestCatalogRead(path, method)` (`GET restaurants` and `GET restaurants/{id}` only).
    - All protected guest reads/mutations (`/cart`, `/orders`, `/session`, `/checkout/quote`, `/session/reset`) and **all** `/live/*` endpoints preserve `DEFAULT_UPSTREAM_TIMEOUT_MS = 5_000`.
-   - `request.signal` abort forwards to the upstream `AbortController`; existing route allowlists, origin checks, body caps, header filtering, error envelopes, and `Cache-Control: no-store` remain unchanged.
+   - The 25s timer remains active through bounded decoded response-body consumption; caller abort cancels the reader. Oversized catalog responses use the existing `502 upstream_unavailable` envelope. `request.signal` abort forwards to the upstream `AbortController`; existing route allowlists, origin checks, body caps, header filtering, error envelopes, and `Cache-Control: no-store` remain unchanged.
 
 2. **Browser API Adapter (`lib/api.ts`)**:
    - `CATALOG_TIMEOUT_MS = 30_000`, `CATALOG_RETRY_BACKOFF_MS = 1_000`, `CATALOG_MIN_RETRY_BUDGET_MS = 5_000`.
    - `fetchRestaurants` and `fetchRestaurant` coalesce duplicate concurrent callers onto one shared ref-counted `inFlightCatalogReads` request (aborted upstream only when the last subscriber aborts).
    - `runCatalogRequest` allows at most **one** bounded retry after `1_000 ms` backoff **only** on transient `502`, `504`, or `network_error` AND **only** if remaining deadline budget after backoff is `>= 5_000 ms` (so a full `25s` gateway `504` does not trigger a wasteful late retry).
    - `503 storage_unavailable`, `4xx`, `invalid_response`, and caller `AbortSignal` (`request_aborted`) fail immediately with zero retries and zero fake catalog fallback.
+   - The shared 30s deadline includes complete body consumption, JSON decoding and DTO validation, including error bodies; an elapsed-time check prevents late validation success. Caller cancellation is forwarded through the reader, and oversized browser responses are `invalid_response` without retry. Both layers cap decoded catalog bytes at 2 MiB (not just Content-Length); this bounds memory below the gateway platform payload limit and provides substantial headroom for the current 12-restaurant fixture. If the catalog grows, explicitly review pagination/contract and cap before changing it. The existing gateway 502 retry remains bounded by the original budget.
    - Protected reads and mutations continue using `API_TIMEOUT_MS = 5_000`.
 
 3. **Slow-Startup UI Feedback (`app/components/CatalogLoadingNotice.tsx`)**:
