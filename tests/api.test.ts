@@ -6,6 +6,7 @@ import {
   fetchCheckoutQuote,
   fetchOrderReceipt,
   fetchOrderReceipts,
+  fetchRestaurant,
   fetchRestaurants,
   fetchRevisionedCart,
   getOrderlyDataMode,
@@ -628,5 +629,271 @@ describe('ST-09 recovery corruption', () => {
   });
   it('rejects a 36-character non-UUID recovery key', () => {
     expect(saveCheckoutRecovery({ setItem: vi.fn() } as unknown as Storage, { ...valid, idempotencyKey: '-'.repeat(36) })).toBe(false);
+  });
+});
+
+describe('guest catalog cold-start recovery', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  function delayedFetch(
+    handler: (
+      attempt: number,
+      url: string,
+      init: RequestInit | undefined,
+      resolve: (value: Response) => void,
+      reject: (reason?: unknown) => void,
+    ) => void,
+  ) {
+    let attempt = 0;
+    return vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === '/api/orderly/session') {
+        return Promise.resolve(mockJsonResponse({ schema_version: 1, expires_at: '2030-01-31T00:00:00Z' }));
+      }
+      attempt += 1;
+      const currentAttempt = attempt;
+      return new Promise<Response>((resolve, reject) => {
+        handler(currentAttempt, url, init, resolve, reject);
+      });
+    });
+  }
+
+  function scheduleAbortableResponse(
+    delayMs: number,
+    init: RequestInit | undefined,
+    resolve: (value: Response) => void,
+    reject: (reason?: unknown) => void,
+    build: () => Response,
+  ) {
+    const timer = setTimeout(() => resolve(build()), delayMs);
+    init?.signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    }, { once: true });
+  }
+
+  it('retrieves warm guest catalog responses within normal budget in a single request', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input);
+      if (url === '/api/orderly/restaurants') return mockJsonResponse([canonicalRestaurant]);
+      if (url === '/api/orderly/restaurants/fixture-r1') return mockJsonResponse(canonicalRestaurant);
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    await expect(fetchRestaurants()).resolves.toMatchObject({ ok: true, data: [{ id: 'fixture-r1' }] });
+    await expect(fetchRestaurant('fixture-r1')).resolves.toMatchObject({ ok: true, data: { id: 'fixture-r1' } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.every(([, init]) => init?.credentials === 'same-origin')).toBe(true);
+  });
+
+  it('allows guest catalog responses arriving after 5s within the 30s deadline without duplicating requests', async () => {
+    vi.useFakeTimers();
+    const fetchMock = delayedFetch((_attempt, url, init, resolve, reject) => {
+      expect(url).toBe('/api/orderly/restaurants');
+      scheduleAbortableResponse(12_000, init, resolve, reject, () => mockJsonResponse([canonicalRestaurant]));
+    });
+
+    const pending = fetchRestaurants();
+    await vi.advanceTimersByTimeAsync(12_000);
+    await expect(pending).resolves.toMatchObject({ ok: true, data: [{ id: 'fixture-r1' }] });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { label: '502 bad gateway', first: () => mockJsonResponse({ error: { code: 'bad_gateway', message: 'Starting' } }, false, 502) },
+    { label: 'short 504 timeout', first: () => mockJsonResponse({ error: { code: 'upstream_timeout', message: 'Cold start' } }, false, 504) },
+  ])('recovers after one bounded retry on transient $label with 1s backoff', async ({ first }) => {
+    vi.useFakeTimers();
+    const fetchMock = delayedFetch((attempt, url, init, resolve, reject) => {
+      expect(url).toBe('/api/orderly/restaurants');
+      if (attempt === 1) {
+        scheduleAbortableResponse(2_000, init, resolve, reject, first);
+        return;
+      }
+      scheduleAbortableResponse(500, init, resolve, reject, () => mockJsonResponse([canonicalRestaurant]));
+    });
+
+    const pending = fetchRestaurants();
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await expect(pending).resolves.toMatchObject({ ok: true, data: [{ id: 'fixture-r1' }] });
+  });
+
+  it('recovers after a transient network_error using the single bounded retry', async () => {
+    vi.useFakeTimers();
+    let attempt = 0;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      expect(String(input)).toBe('/api/orderly/restaurants/fixture-r1');
+      attempt += 1;
+      if (attempt === 1) return Promise.reject(new TypeError('socket hang up'));
+      return new Promise<Response>((resolve, reject) => {
+        scheduleAbortableResponse(200, init, resolve, reject, () => mockJsonResponse(canonicalRestaurant));
+      });
+    });
+
+    const pending = fetchRestaurant('fixture-r1');
+    await vi.advanceTimersByTimeAsync(1_250);
+    await expect(pending).resolves.toMatchObject({ ok: true, data: { id: 'fixture-r1' } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('enforces the 30s genuine client deadline without issuing extra attempts', async () => {
+    vi.useFakeTimers();
+    const fetchMock = delayedFetch((_attempt, _url, init, resolve, reject) => {
+      scheduleAbortableResponse(40_000, init, resolve, reject, () => mockJsonResponse([canonicalRestaurant]));
+    });
+
+    const pending = fetchRestaurants();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(pending).resolves.toMatchObject({ ok: false, kind: 'network', error: { code: 'network_timeout' } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry a 25s gateway 504 when less than 5s browser budget remains', async () => {
+    vi.useFakeTimers();
+    const fetchMock = delayedFetch((_attempt, _url, init, resolve, reject) => {
+      scheduleAbortableResponse(25_100, init, resolve, reject, () => (
+        mockJsonResponse({ error: { code: 'upstream_timeout', message: 'API request timed out' } }, false, 504)
+      ));
+    });
+
+    const pending = fetchRestaurants();
+    await vi.advanceTimersByTimeAsync(25_100);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(pending).resolves.toMatchObject({ ok: false, kind: 'server', error: { code: 'upstream_timeout', status: 504 } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels in-flight catalog loading immediately on caller abort without retrying', async () => {
+    vi.useFakeTimers();
+    let observedSignal: AbortSignal | undefined;
+    const fetchMock = delayedFetch((_attempt, _url, init, resolve, reject) => {
+      observedSignal = init?.signal ?? undefined;
+      scheduleAbortableResponse(15_000, init, resolve, reject, () => mockJsonResponse([canonicalRestaurant]));
+    });
+
+    const controller = new AbortController();
+    const pending = fetchRestaurants({ signal: controller.signal });
+    await vi.advanceTimersByTimeAsync(2_000);
+    controller.abort();
+
+    await expect(pending).resolves.toMatchObject({ ok: false, kind: 'network', error: { code: 'request_aborted' } });
+    expect(observedSignal?.aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels pending retry backoff immediately when caller aborts', async () => {
+    vi.useFakeTimers();
+    const fetchMock = delayedFetch((_attempt, _url, init, resolve, reject) => {
+      scheduleAbortableResponse(100, init, resolve, reject, () => (
+        mockJsonResponse({ error: { code: 'bad_gateway', message: 'Starting' } }, false, 502)
+      ));
+    });
+
+    const controller = new AbortController();
+    const pending = fetchRestaurants({ signal: controller.signal });
+    await vi.advanceTimersByTimeAsync(300);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    await expect(pending).resolves.toMatchObject({ ok: false, kind: 'network', error: { code: 'request_aborted' } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('coalesces concurrent guest catalog reads and keeps shared load alive until the last subscriber aborts', async () => {
+    vi.useFakeTimers();
+    let observedSignal: AbortSignal | undefined;
+    const fetchMock = delayedFetch((_attempt, url, init, resolve, reject) => {
+      if (url === '/api/orderly/restaurants') {
+        observedSignal = init?.signal ?? undefined;
+        scheduleAbortableResponse(6_000, init, resolve, reject, () => mockJsonResponse([canonicalRestaurant]));
+        return;
+      }
+      scheduleAbortableResponse(2_000, init, resolve, reject, () => mockJsonResponse(canonicalRestaurant));
+    });
+
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = fetchRestaurants({ signal: firstController.signal });
+    const second = fetchRestaurants({ signal: secondController.signal });
+    const detailA = fetchRestaurant('fixture-r1');
+    const detailB = fetchRestaurant('fixture-r1');
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    firstController.abort();
+    await expect(first).resolves.toMatchObject({ ok: false, error: { code: 'request_aborted' } });
+    expect(observedSignal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(second).resolves.toMatchObject({ ok: true, data: [{ id: 'fixture-r1' }] });
+    await expect(detailA).resolves.toMatchObject({ ok: true, data: { id: 'fixture-r1' } });
+    await expect(detailB).resolves.toMatchObject({ ok: true, data: { id: 'fixture-r1' } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed without fake fallbacks or retries on 503 unavailable backend and caps 502 retries to 1', async () => {
+    vi.useFakeTimers();
+    const unavailableFetch = delayedFetch((_attempt, _url, init, resolve, reject) => {
+      scheduleAbortableResponse(50, init, resolve, reject, () => (
+        mockJsonResponse({ error: { code: 'storage_unavailable', message: 'Try later' } }, false, 503)
+      ));
+    });
+
+    const unavailablePending = fetchRestaurants();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(unavailablePending).resolves.toMatchObject({ ok: false, kind: 'server', error: { code: 'storage_unavailable', status: 503 } });
+    expect(unavailableFetch).toHaveBeenCalledTimes(1);
+    unavailableFetch.mockRestore();
+
+    const cappedFetch = delayedFetch((_attempt, _url, init, resolve, reject) => {
+      scheduleAbortableResponse(100, init, resolve, reject, () => (
+        mockJsonResponse({ error: { code: 'bad_gateway', message: 'Still booting' } }, false, 502)
+      ));
+    });
+
+    const cappedPending = fetchRestaurants();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(cappedPending).resolves.toMatchObject({ ok: false, kind: 'server', error: { code: 'bad_gateway', status: 502 } });
+    expect(cappedFetch).toHaveBeenCalledTimes(2);
+    expect(restaurants.length).toBeGreaterThan(0);
+  });
+
+  it('preserves 5s timeouts on protected reads and mutations', async () => {
+    vi.useFakeTimers();
+    delayedFetch((_attempt, _url, init, resolve, reject) => {
+      scheduleAbortableResponse(10_000, init, resolve, reject, () => mockJsonResponse({}));
+    });
+
+    const protectedCart = fetchRevisionedCart();
+    await vi.advanceTimersByTimeAsync(5_001);
+    await expect(protectedCart).resolves.toMatchObject({ ok: false, kind: 'network', error: { code: 'network_timeout' } });
+
+    const protectedReceipts = fetchOrderReceipts();
+    await vi.advanceTimersByTimeAsync(5_001);
+    await expect(protectedReceipts).resolves.toMatchObject({ ok: false, kind: 'network', error: { code: 'network_timeout' } });
+
+    const savedCart = saveRevisionedCart(0, [cartItem]);
+    await vi.advanceTimersByTimeAsync(5_001);
+    await expect(savedCart).resolves.toMatchObject({ ok: false, kind: 'network', error: { code: 'network_timeout' } });
+
+    const quote = fetchCheckoutQuote(0, 500);
+    await vi.advanceTimersByTimeAsync(5_001);
+    await expect(quote).resolves.toMatchObject({ ok: false, kind: 'network', error: { code: 'network_timeout' } });
+
+    const order = submitCheckoutOrder('11111111-1111-4111-8111-111111111111', orderSubmission);
+    await vi.advanceTimersByTimeAsync(5_001);
+    await expect(order).resolves.toMatchObject({ ok: false, kind: 'network', error: { code: 'network_timeout' } });
+
+    const reset = resetGuestSession();
+    await vi.advanceTimersByTimeAsync(5_001);
+    await expect(reset).resolves.toBe(false);
   });
 });
