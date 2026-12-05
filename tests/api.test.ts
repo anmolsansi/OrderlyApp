@@ -143,12 +143,7 @@ const canonicalReceipt = {
 };
 
 function mockJsonResponse(payload: unknown, ok = true, status = ok ? 200 : 500): Response {
-  return {
-    ok,
-    status,
-    headers: new Headers(),
-    json: async () => payload,
-  } as Response;
+  return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } });
 }
 
 function gatewayMock(operation: (url: string, init?: RequestInit) => Response | Promise<Response>) {
