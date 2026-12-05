@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { MarketplaceNav } from '@/app/components/MarketplaceNav';
+import { CatalogLoadingNotice, useSlowCatalogNotice } from '@/app/components/CatalogLoadingNotice';
 import { fetchRestaurant, getOrderlyDataMode } from '@/lib/api';
 import { routes } from '@/lib/routes';
 import type { Restaurant } from '@/lib/types';
@@ -16,6 +17,7 @@ export default function RestaurantMenuPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ code: string; message: string }>();
   const [reloadKey, setReloadKey] = useState(0);
+  const slowLoading = useSlowCatalogNotice(loading, `${params.restaurantId}:${reloadKey}`);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -38,7 +40,12 @@ export default function RestaurantMenuPage() {
 
   if (loading) {
     return (
-      <main className="marketplace-page"><div className="container"><MarketplaceNav active="Menu" /><section className="card discovery-state-card" aria-live="polite"><div><h1>Loading menu</h1><p>Checking the selected catalog source.</p></div></section></div></main>
+      <main className="marketplace-page">
+        <div className="container">
+          <MarketplaceNav active="Menu" />
+          <CatalogLoadingNotice defaultTitle="Loading menu" slow={slowLoading} headingLevel="h1" />
+        </div>
+      </main>
     );
   }
 

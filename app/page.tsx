@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { MarketplaceNav } from '@/app/components/MarketplaceNav';
+import { CatalogLoadingNotice, useSlowCatalogNotice } from '@/app/components/CatalogLoadingNotice';
 import { fetchRestaurants, getOrderlyDataMode } from '@/lib/api';
 import { cuisineRoadmap, favoriteRestaurantIds, featureSteps, quickFilters, themeOptions } from '@/lib/marketplace';
 import { routes } from '@/lib/routes';
@@ -15,6 +16,7 @@ export default function HomePage() {
   const [catalogError, setCatalogError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
+  const slowLoading = useSlowCatalogNotice(loading, reloadKey);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,9 +117,7 @@ export default function HomePage() {
         </section>
 
         {loading && (
-          <section className="card discovery-state-card" aria-live="polite">
-            <div><h3>Loading restaurants</h3><p>Checking the selected catalog source.</p></div>
-          </section>
+          <CatalogLoadingNotice defaultTitle="Loading restaurants" slow={slowLoading} />
         )}
         {!loading && catalogError && (
           <section className="card discovery-state-card error-state" role="alert">
