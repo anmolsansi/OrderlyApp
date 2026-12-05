@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+export const maxDuration = 30;
+
 const MAX_BODY_BYTES = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 5_000;
+const CATALOG_UPSTREAM_TIMEOUT_MS = 25_000;
 const SAFE_RESPONSE_HEADERS = ['content-type', 'x-request-id'] as const;
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
 
@@ -123,6 +126,10 @@ function normalizedPath(segments: string[]): string | undefined {
 
 function routeAllowed(path: string, method: string): boolean {
   return ALLOWED_ROUTES.some(route => route.pattern.test(path) && route.methods.has(method));
+}
+
+function isGuestCatalogRead(path: string, method: string): boolean {
+  return method === 'GET' && (path === 'restaurants' || /^restaurants\/[A-Za-z0-9._~-]+$/.test(path));
 }
 
 function sameOriginAllowed(request: NextRequest, publicOrigin: string): boolean {
@@ -268,8 +275,17 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<NextR
     }
   }
 
+  const timeoutMs = isGuestCatalogRead(path, request.method)
+    ? CATALOG_UPSTREAM_TIMEOUT_MS
+    : UPSTREAM_TIMEOUT_MS;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  const abortFromCaller = () => controller.abort();
+  if (request.signal?.aborted) {
+    controller.abort();
+  } else {
+    request.signal?.addEventListener('abort', abortFromCaller, { once: true });
+  }
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const upstream = await fetch(target, {
@@ -318,6 +334,7 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<NextR
     return errorResponse(502, 'upstream_unavailable', 'API is unavailable');
   } finally {
     clearTimeout(timeout);
+    request.signal?.removeEventListener('abort', abortFromCaller);
   }
 }
 
