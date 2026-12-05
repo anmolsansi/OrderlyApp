@@ -374,8 +374,6 @@ Snapshot JSON is strictly validated, containing campaign version/channel/content
 
 ##### CON-08 — Provide staff sign-in and active restaurant selection
 
-**Status note (2026-12-04; no contract shape change):** merged via #96 at `504e8b54c2b9db9385e7fa49f08fb46af288404c`; [integrated CI](https://github.com/anmolsansi/OrderlyApp/actions/runs/46932782687) passed 7/7. Scoped RS-10 consumption remains pending hosted regression/denial evidence and explicit owner handoff; independent acceptance and formal freeze remain pending. See [RS-08 closeout](../tickets/restaurant-service/RS-08.md).
-
 - **Provider / source-of-truth owner:** RS-08 (web-auth); source: **CREATE** `app/staff/sign-in/page.tsx`.
 - **Consumers:** RS-40.
 - **Type:** UI state/component.
@@ -1526,3 +1524,8 @@ RS-07 permits only the live browser routes explicitly defined by CON-06, 09, 10,
 #### Cycle 02 synthetic development handoff amendment (owner authorized 2026-11-28)
 
 The [governance amendment and pinned W6 evidence](../../development.md#independent-security-review-cadence) become effective only on owner merge. Within cycle 02, a documented exact-version synthetic handoff can authorize named isolated consumers despite pending independent review and formal freeze. This changes acceptance sequencing only; it does not change any DTO, route, fixture, error, storage, currency, privilege or authorization contract. CON-05/06 accepted protections and existing freezes are unchanged. CON-07/09 handoffs, evidence, allowed consumers, containment, residual risks and expiry are recorded in the [W6 reconciliation](../../development.md#cycle-02-w6-technical-reconciliation-and-proposed-synthetic-handoffs--2026-11-28). W6-C independent privilege review is deferred only for isolated development, not waived. CON-08/10/41/12 remain incomplete and require their own exact-version technical evidence and explicit owner handoff. No provider is frozen or production-ready by this amendment. Unresolved technical blockers, missing required synthetic tests, unsafe grants, external ingress/real credentials and activation remain gated; checkpoint after RS-12 before RS-40 requires independent findings/remediation and formal decisions.
+
+
+#### CON-08 closeout status note — 2026-12-05 (no contract shape change)
+
+RS-08 merged via PR #96 at `504e8b54c2b9db9385e7fa49f08fb46af288404c` ([integrated CI 46932782687](https://github.com/anmolsansi/OrderlyApp/actions/runs/46932782687) 7/7) and current `main` `a90ff3862e8959cadfdef481364790c6a94a5329` passed [Stabilization CI 47090889901](https://github.com/anmolsansi/OrderlyApp/actions/runs/47090889901) 7/7. Fresh 2026-12-05 hosted verification passed warm guest catalog (12 restaurants), staff unavailable UI (`"Staff sign-in is unavailable."`), and warm anonymous `/api/orderly/live/staff/memberships` denial (`503 storage_unavailable`), while reproducing the cold-start guest catalog timeout (`504 upstream_timeout` at `6.022s` due to 5,000 ms gateway/client timeouts vs ~18s Render free-tier wake) and confirming hosted `GET /health/ready` fails closed with `503` `missing_migrations`. Unconditional guest catalog reliability is **NOT PASSED**, hosted schema readiness is **MISSING**, CON-08 remains **NOT FROZEN**, and RS-10 remains gated until the guest cold-start recovery fix is verified on the integrated deployment and the owner records explicit CON-08 handoff approval. See [RS-08 closeout](../tickets/restaurant-service/RS-08.md).
