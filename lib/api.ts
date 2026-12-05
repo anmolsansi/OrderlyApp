@@ -1,4 +1,5 @@
 import { restaurants as localDemoRestaurants } from './mock-data';
+import { CatalogResponseTooLarge, readCatalogResponseBody } from './catalog-response';
 import type {
   ApiErrorKind,
   ApiFailure,
@@ -72,7 +73,12 @@ function transportFailure(error: unknown): ApiFailure {
   return failure('network', 'network_error', 'The API could not be reached');
 }
 
-async function fetchApi(input: string, init: RequestInit = {}, timeoutMs = API_TIMEOUT_MS): Promise<Response> {
+async function fetchApi(input: string, init?: RequestInit, timeoutMs?: number): Promise<Response>;
+async function fetchApi<T>(input: string, init: RequestInit, timeoutMs: number, consume: (response: Response, signal: AbortSignal) => Promise<T>): Promise<T>;
+async function fetchApi<T>(
+  input: string, init: RequestInit = {}, timeoutMs = API_TIMEOUT_MS,
+  consume?: (response: Response, signal: AbortSignal) => Promise<T>,
+): Promise<Response | T> {
   if (init.signal?.aborted) {
     throw new ApiTransportError('request_aborted', 'Request aborted');
   }
@@ -87,17 +93,28 @@ async function fetchApi(input: string, init: RequestInit = {}, timeoutMs = API_T
 
   externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
 
+  const deadlineAt = Date.now() + timeoutMs;
   const timeoutId = setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, timeoutMs);
 
   try {
-    return await fetch(input, {
+    const response = await fetch(input, {
       ...init,
       credentials: 'same-origin',
       signal: controller.signal,
     });
+    if (!consume) return response;
+    const result = await consume(response, controller.signal);
+    // Synchronous JSON/DTO validation can delay the timer callback.
+    if (externalSignal?.aborted) controller.abort();
+    if (Date.now() >= deadlineAt) {
+      timedOut = true;
+      controller.abort();
+    }
+    controller.signal.throwIfAborted();
+    return result;
   } catch (error) {
     if (controller.signal.aborted) {
       if (externalSignal?.aborted) throw new ApiTransportError('request_aborted', 'Request aborted');
@@ -246,6 +263,33 @@ async function requestJson<T>(
   return success(parsed);
 }
 
+async function requestCatalogJson<T>(
+  url: string, parser: (payload: unknown) => T | undefined, signal: AbortSignal, timeoutMs: number,
+): Promise<ApiResult<T>> {
+  try {
+    return await fetchApi(url, { cache: 'no-store', signal }, timeoutMs, async (response, bodySignal) => {
+      const requestId = response.headers.get('x-request-id') ?? undefined;
+      let bytes: ArrayBuffer | null;
+      try {
+        bytes = await readCatalogResponseBody(response, bodySignal);
+      } catch (error) {
+        if (error instanceof CatalogResponseTooLarge) {
+          return failure('server', 'invalid_response', 'The API returned an unexpected response shape', { requestId });
+        }
+        throw error;
+      }
+      const buffered = new Response(bytes, { status: response.status, headers: response.headers });
+      if (!response.ok) return parseErrorResponse(buffered);
+      const parsed = parser(await readJson(buffered));
+      return parsed === undefined
+        ? failure('server', 'invalid_response', 'The API returned an unexpected response shape', { requestId })
+        : success(parsed);
+    });
+  } catch (error) {
+    return transportFailure(error);
+  }
+}
+
 function isRetryableCatalogFailure(result: ApiFailure): boolean {
   if (result.kind === 'network' && result.error.code === 'network_error') return true;
   return result.error.status === 502 || result.error.status === 504;
@@ -281,7 +325,7 @@ async function runCatalogRequest<T>(
       return failure('network', 'network_timeout', 'The API request timed out');
     }
 
-    const result = await requestJson(url, parser, { cache: 'no-store', signal }, false, remainingMs);
+    const result = await requestCatalogJson(url, parser, signal, remainingMs);
     if (result.ok || signal.aborted || result.error.code === 'request_aborted') {
       return result;
     }
