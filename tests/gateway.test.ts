@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import liveFixture from './fixtures/restaurant-service/v1.json';
 import gatewayFixture from './fixtures/restaurant-service/gateway-v1.json';
 import { NextRequest } from 'next/server';
+import { MAX_CATALOG_RESPONSE_BYTES } from '../lib/catalog-response';
 import { DELETE, GET, POST, PUT, PATCH, OPTIONS, maxDuration } from '../app/api/orderly/[...path]/route';
 
 type Handler = typeof GET | typeof POST | typeof PUT | typeof DELETE;
@@ -531,5 +532,84 @@ describe('guest catalog cold-start deadline policy', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     await expect(response.json()).resolves.toMatchObject({ error: { code: 'upstream_timeout' } });
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('guest catalog complete body deadline', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    delete process.env.ORDERLY_API_ORIGIN;
+  });
+
+  it('returns 504 when headers arrive but body stalls beyond 25s', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({ cancel });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
+    const pending = call(GET, 'GET', 'restaurants');
+    await vi.advanceTimersByTimeAsync(25_001);
+    const response = await pending;
+    expect(response.status).toBe(504);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'upstream_timeout' } });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the complete catalog body and safe headers within 25s', async () => {
+    vi.useFakeTimers();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        setTimeout(() => {
+          controller.enqueue(new TextEncoder().encode('[]'));
+          controller.close();
+        }, 24_000);
+      },
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream, {
+      headers: { 'content-type': 'application/json', 'x-request-id': 'catalog-test', 'x-private-header': 'not-forwarded' },
+    }));
+    const pending = call(GET, 'GET', 'restaurants');
+    await vi.advanceTimersByTimeAsync(24_000);
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-request-id')).toBe('catalog-test');
+    expect(response.headers.get('x-private-header')).toBeNull();
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toEqual([]);
+  });
+
+  it('cancels upstream body consumption on caller abort', async () => {
+    const caller = new AbortController();
+    const cancel = vi.fn();
+    let started!: () => void;
+    const reading = new Promise<void>(resolve => { started = resolve; });
+    const stream = new ReadableStream<Uint8Array>({ pull() { started(); }, cancel }, { highWaterMark: 0 });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
+    const pending = GET(new NextRequest('https://orderly.test/api/orderly/restaurants', { signal: caller.signal }), context('restaurants'));
+    await reading;
+    caller.abort();
+    const response = await pending;
+    expect(response.status).toBe(504);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an oversized chunked body even with a misleading Content-Length', async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(MAX_CATALOG_RESPONSE_BYTES));
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel,
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream, { headers: { 'content-length': '1' } }));
+    const response = await call(GET, 'GET', 'restaurants');
+    expect(response.status).toBe(502);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'upstream_unavailable' } });
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });
