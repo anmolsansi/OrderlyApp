@@ -1,0 +1,95 @@
+# Guest Catalog Cold-Start Recovery, Verification & RS-08 Closeout Packet
+
+> [!IMPORTANT]
+> **Unconditional guest catalog reliability cannot be marked passed** until the merged fix is deployed to Vercel/Render and passes the genuinely cold-start post-merge verification procedure below (without pre-warming `/health/*`).
+
+## 1. Root Cause & Baseline Live Evidence (`2026-12-05`)
+
+Measured read-only on `main` SHA `a90ff3862e8959cadfdef481364790c6a94a5329`:
+
+| Probe (UTC) | Endpoint | Status | Elapsed | Observation / `request_id` |
+| --- | --- | --- | --- | --- |
+| `18:37:20 GMT` (Cold) | `GET https://orderly-app-eight.vercel.app/api/orderly/restaurants` | `504` | `6.022s` | `upstream_timeout` (`request_id: b8a50a25-5bab-466e-8661-01a53e0717db`, `x-vercel-id: bom1::iad1::jmwtr-1796495834852-0973412db72c`) |
+| Cold (anon staff check) | `GET https://orderly-app-eight.vercel.app/api/orderly/live/staff/memberships` | `504` | `5.367s` | `upstream_timeout` (`request_id: 4ae5274-...` / `4ae15274-9b8d-4baf-b8d2-e7cd0480675f`) |
+| Cold wake tail | `GET https://orderlyapp.onrender.com/health/live` | `200` | `6.461s` | Total wake across cold requests ~18s (`source_sha: a90ff3862e8959cadfdef481364790c6a94a5329`) |
+| `18:37:34 GMT` (Warm) | `GET https://orderly-app-eight.vercel.app/api/orderly/restaurants` | `200` | `0.674s` | Rendered all 12 canonical restaurants |
+| `18:46:24 GMT` (Warm) | `GET https://orderly-app-eight.vercel.app/api/orderly/restaurants` | `200` | `3.946s` | 12 restaurants (`Brooklyn Basil Works`..`Vegan Vinyl Pizza`) |
+| Warm direct Render | `GET https://orderlyapp.onrender.com/v1/restaurants` | `200` | `0.381s` / `1.000s` | 12 restaurants directly from backend |
+| Warm staff UI | `GET https://orderly-app-eight.vercel.app/staff/sign-in` | `200` | `0.332s` | Renders `"Staff sign-in is unavailable."` (PASS) |
+| Warm anon membership | `GET https://orderly-app-eight.vercel.app/api/orderly/live/staff/memberships` | `503` | `0.724s` | Expected `storage_unavailable` (`ba65f126780c4ca9931ff41b69926b21`, `2b92e08d2e3e4b149f64d44847214797`) |
+| Warm readiness | `GET https://orderlyapp.onrender.com/health/ready` | `503` | `0.961s` | `dependencies.schema: "missing_migrations"` (`b0cfab7641494f8fb776477a81c92d4bbf`) |
+
+**Root Cause**: Render Free tier (`srv-d7sobtkm0tmc73dcb65g`) spins down after 15 minutes of inactivity and took ~18s across consecutive requests to become responsive, exceeding the flat `5,000 ms` upstream fetch timeouts previously hardcoded in both `app/api/orderly/[...path]/route.ts` and `lib/api.ts`.
+
+## 2. Implemented Timeout & Recovery Policy
+
+Implemented on branch `fix/guest-catalog-cold-start-recovery`:
+
+1. **Same-Origin Gateway (`app/api/orderly/[...path]/route.ts`)**:
+   - Exported `export const maxDuration = 30;` (verified within Vercel Hobby Plan 300s/60s limits).
+   - `CATALOG_UPSTREAM_TIMEOUT_MS = 25_000` applies **strictly** to `isGuestCatalogRead(path, method)` (`GET restaurants` and `GET restaurants/{id}` only).
+   - All protected guest reads/mutations (`/cart`, `/orders`, `/session`, `/checkout/quote`, `/session/reset`) and **all** `/live/*` endpoints preserve `DEFAULT_UPSTREAM_TIMEOUT_MS = 5_000`.
+   - The 25s timer remains active through bounded decoded response-body consumption; caller abort cancels the reader. Oversized catalog responses use the existing `502 upstream_unavailable` envelope. `request.signal` abort forwards to the upstream `AbortController`; existing route allowlists, origin checks, body caps, header filtering, error envelopes, and `Cache-Control: no-store` remain unchanged.
+
+2. **Browser API Adapter (`lib/api.ts`)**:
+   - `CATALOG_TIMEOUT_MS = 30_000`, `CATALOG_RETRY_BACKOFF_MS = 1_000`, `CATALOG_MIN_RETRY_BUDGET_MS = 5_000`.
+   - `fetchRestaurants` and `fetchRestaurant` coalesce duplicate concurrent callers onto one shared ref-counted `inFlightCatalogReads` request (aborted upstream only when the last subscriber aborts).
+   - `runCatalogRequest` allows at most **one** bounded retry after `1_000 ms` backoff **only** on transient `502`, `504`, or `network_error` AND **only** if remaining deadline budget after backoff is `>= 5_000 ms` (so a full `25s` gateway `504` does not trigger a wasteful late retry).
+   - `503 storage_unavailable`, `4xx`, `invalid_response`, and caller `AbortSignal` (`request_aborted`) fail immediately with zero retries and zero fake catalog fallback.
+   - The shared 30s deadline includes complete body consumption, JSON decoding and DTO validation, including error bodies; an elapsed-time check prevents late validation success. Caller cancellation is forwarded through the reader, and oversized browser responses are `invalid_response` without retry. Both layers cap decoded catalog bytes at 2 MiB (not just Content-Length); this bounds memory below the gateway platform payload limit and provides substantial headroom for the current 12-restaurant fixture. If the catalog grows, explicitly review pagination/contract and cap before changing it. The existing gateway 502 retry remains bounded by the original budget.
+   - Protected reads and mutations continue using `API_TIMEOUT_MS = 5_000`.
+
+3. **Slow-Startup UI Feedback (`app/components/CatalogLoadingNotice.tsx`)**:
+   - After `SLOW_CATALOG_NOTICE_MS = 3_000`, catalog loading surfaces (`app/restaurants/page.tsx`, `app/page.tsx`, `app/restaurants/[restaurantId]/page.tsx`, `app/restaurants/[restaurantId]/items/[itemId]/page.tsx`) transition cleanly to `"Waking catalog service…"` (`"Initial backend startup can take up to 30 seconds after idle sleep. No placeholder catalog is loaded."`), without issuing duplicate requests or rendering mock restaurants.
+
+## 3. Post-Merge Genuinely Cold Render Verification Procedure
+
+Execute **after** the guest catalog recovery PR is reviewed, merged to `main`, and deployed to Vercel (`https://orderly-app-eight.vercel.app`) + Render (`https://orderlyapp.onrender.com`):
+
+> [!WARNING]
+> **Critical Ordering Rule**: Each cold test needs its own independently confirmed idle/spin-down window. Do not send health, catalog, staff, direct backend, uptime, preview or other requests during either window. A warmed browser run is not cold evidence. If traffic or a deployment interrupts either window, restart that window. Confirm actual integrated Vercel and Render revisions from deployment metadata without issuing backend requests; if revisions cannot be established, mark the evidence incomplete.
+
+1. **Confirm Idle Window (>= 20 minutes zero traffic)**:
+   - Wait at least 20 minutes after any deploy hook, manual test, or uptime ping so Render Free tier (`srv-d7sobtkm0tmc73dcb65g`) has spun down completely (> 15 min idle threshold).
+2. **Cold Guest Catalog Request via Integrated Vercel Gateway (First Request)**:
+   - Measure **one** request straight to the Vercel gateway and inspect status, duration, Vercel edge headers, and exact restaurant payload:
+     ```bash
+     curl -sS -D /tmp/cold-catalog-headers.txt -w '\nhttp_code=%{http_code} time_total=%{time_total}s\n' \
+       https://orderly-app-eight.vercel.app/api/orderly/restaurants > /tmp/cold-catalog-body.json
+     grep -iE '^(HTTP/|x-request-id:|x-vercel-id:|cache-control:|content-type:)' /tmp/cold-catalog-headers.txt
+     python3 -c 'import json; d=json.load(open("/tmp/cold-catalog-body.json")); print("count=", len(d), "names=", [r["name"] for r in d[:3]])'
+     ```
+   - **Pass Criteria**: HTTP `200`, `time_total` within `30s` Vercel budget (`<= 25s` upstream gateway timeout), JSON array of 12 real backend restaurants (`Brooklyn Basil Works`..`Vegan Vinyl Pizza`). Record exact sanitized request IDs, `time_total`, payload count/names, gateway and backend deployment IDs/revisions. Do not retain cookies or credentials.
+3. **Mandatory Independent Cold Browser Verification (After Another >= 20 min Zero Traffic)**:
+   - Start a fresh independently verified idle window after Step 2. Open `https://orderly-app-eight.vercel.app/restaurants` in a new private browser session with DevTools Network open and cache disabled. Require HTTP 200 and validated 12 real restaurant entries within the 30s browser budget, slow notice if loading exceeds 3s, no placeholder fallback, no unexpected duplicate requests, and no console errors. Record request timings, status, sanitized request IDs, UI evidence and actual deployed revisions. If either cold test fails, the gate remains open; no warm substitute.
+4. **Warm Backend Parity & Security Verification (Immediate Follow-up)**:
+   ```bash
+   curl -sS -w '\nwarm_catalog_http=%{http_code} time=%{time_total}s\n' -o /dev/null https://orderly-app-eight.vercel.app/api/orderly/restaurants
+   curl -sS https://orderly-app-eight.vercel.app/staff/sign-in | grep -o 'Staff sign-in is unavailable\.'
+   curl -i -sS https://orderly-app-eight.vercel.app/api/orderly/live/staff/memberships
+   curl -i -sS https://orderlyapp.onrender.com/health/live
+   curl -i -sS https://orderlyapp.onrender.com/health/ready
+   ```
+   - **Pass Criteria**:
+     - Warm catalog returns HTTP `200` (`12` restaurants).
+     - `/staff/sign-in` returns HTTP `200` with `"Staff sign-in is unavailable."`.
+     - Anonymous `/api/orderly/live/staff/memberships` fails closed with HTTP `503` `storage_unavailable` and leaks zero private data.
+     - `/health/live` confirms exact deployed merge commit `source_sha`.
+     - Record the actual `/health/ready` result separately; the last observed result was HTTP `503` `missing_migrations`, with exact ledger inventory unknown. Keep readiness blocked until verified (`docs/runbooks/hosted-migrations.md`).
+
+## 4. Tracking and evidence
+
+- [Guest catalog reliability #98](https://github.com/anmolsansi/OrderlyApp/issues/98) tracks the runtime fix and both mandatory cold tests.
+- [Hosted schema readiness #99](https://github.com/anmolsansi/OrderlyApp/issues/99) tracks production readiness separately; individual applied migrations are unknown.
+- [RS-08 closeout #92](https://github.com/anmolsansi/OrderlyApp/issues/92), [PR #97](https://github.com/anmolsansi/OrderlyApp/pull/97) and OPE-357 track the owner handoff. Historical December 5 read-only evidence is in Section 1; it is not new post-fix evidence.
+
+## 5. Exact-Version `CON-08` Handoff Packet & `RS-10` Determination (`Task 6`)
+
+- **Target Contract / Ticket Scope**: `CON-08` synthetic closeout handoff for RS-08 (reconciled docs on `docs/rs-08-closeout-reconciliation` + guest catalog cold-start recovery fix on `fix/guest-catalog-cold-start-recovery`), pending owner review & merge of both PRs + integrated deployment verification.
+- **Explicit Deferred Items under Governance PR #95**:
+  - Formal contract freeze and independent security acceptance remain **deferred** (not waived) until synthetic verification milestone.
+  - Hosted Clerk authentication and live restaurant ordering remain disabled.
+  - Hosted PostgreSQL schema readiness remains an open production blocker; exact ledger entries are unknown (`docs/runbooks/hosted-migrations.md`).
+- **Explicit Determination — Can `RS-10` Proceed?**:
+  - **Technical compatibility**: Isolated synthetic `RS-10` development runs against disposable local and CI PostgreSQL databases migrated cleanly through `001`–`010` (plus `RS-10`'s planned additive migration), so the separate hosted readiness failure does **not** block isolated synthetic `RS-10` development.
+  - **Governance gate**: `RS-10` **must NOT start yet** until: (1) PR #97 and the guest catalog reliability PR merge cleanly, (2) both independent cold gateway and browser tests plus warm catalog and staff fail-closed checks pass on the actual integrated deployment revisions, (3) owner explicitly approves the `CON-08` synthetic handoff packet and authorizes starting `RS-10`. Hosted production readiness and live staff activation remain separately blocked until the hosted migration ops runbook is approved and executed.

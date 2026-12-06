@@ -1,0 +1,154 @@
+# Hosted Database Migration Readiness & Operations Runbook (`007`–`010`)
+
+> [!IMPORTANT]
+> **Status as of December 5, 2026**: No hosted database migrations were executed during this review. Hosted readiness is blocked; the exact applied migration inventory has not been inspected. Owner authorization explicitly prohibits hosted database mutations, production migrations, hosted environment changes, or privilege alterations without separate approval. No readiness check has been bypassed.
+
+## 1. Live Hosted Evidence (`2026-12-05`)
+
+- Verified live API SHA: `a90ff3862e8959cadfdef481364790c6a94a5329` (observed via `GET https://orderlyapp.onrender.com/health/live`, HTTP `200` in `6.461s` after cold start).
+- Verified hosted readiness failure (`GET https://orderlyapp.onrender.com/health/ready`, HTTP `503` in `0.961s`, `request_id: b0cfab7641494f8fb776477a81c92d4bbf`):
+  ```json
+  {
+    "schema_version": 1,
+    "ready": false,
+    "mode": "api",
+    "source_sha": "a90ff3862e8959cadfdef481364790c6a94a5329",
+    "dependencies": {
+      "configuration": "ok",
+      "postgres": "ok",
+      "schema": "missing_migrations",
+      "rate_limit_configuration": "ok"
+    },
+    "error": {
+      "code": "not_ready",
+      "message": "Required application dependencies are not ready",
+      "request_id": "b0cfab7641494f8fb776477a81c92d4bbf",
+      "fields": ["schema_migrations"]
+    }
+  }
+  ```
+- Warm guest catalog (`GET https://orderly-app-eight.vercel.app/api/orderly/restaurants` -> `0.674s` / `3.946s`, and direct `GET https://orderlyapp.onrender.com/v1/restaurants` -> `0.381s` / `1.000s`) returns HTTP `200` with 12 restaurants, confirming only that the catalog query succeeds against populated catalog data, not which migration ledger entries are applied.
+- Hosted `GET https://orderly-app-eight.vercel.app/api/orderly/live/staff/memberships` returns HTTP `503` (`code: "storage_unavailable"`, `message: "Try later"`, `request_id: ba65f126780c4ca9931ff41b69926b21` and `2b92e08d2e3e4b149f64d44847214797`) while Clerk & live ordering remain disabled.
+- Direct hosted `schema_migrations` row inspection was not performed. Every individual hosted ledger entry is unknown until authorized read-only inspection. The observed readiness failure is not evidence that a particular subset is missing.
+
+## 2. Expected Migration Inventory & Checksums
+
+Verified locally against `backend/migrations/*.sql` and PostgreSQL `schema_migrations`:
+
+| Order | Version | SHA-256 Checksum (`checksum_sha256`) | Hosted State |
+| --- | --- | --- | --- |
+| 1 | `001_initial.sql` | `ba789aee0e188be2264cf54ffd2a5a48c7b53feded6805e6c487c3f74e1eeaa3` | Unknown — ledger not inspected |
+| 2 | `002_guest_sessions.sql` | `6c2540a34457a29822673cdb918ce8ba1ddad324187c87149563269bffd6e2f0` | Unknown — ledger not inspected |
+| 3 | `003_catalog_validation.sql` | `4dc5706a6a0fe405f7ece66da64bb2c20f6d6c0f5dad11828448c2a637572ada` | Unknown — ledger not inspected |
+| 4 | `004_guest_carts.sql` | `6dda54170ccc508e3b60622fb1077de036950b0e1018e0896571ef90f95d9da0` | Unknown — ledger not inspected |
+| 5 | `005_order_snapshots.sql` | `efed067398655a7a7da7f3cd0feb26c70444b29cd758222f5e181032fa2ad60b` | Unknown — ledger not inspected |
+| 6 | `006_order_idempotency.sql` | `7ee058504d62b1008e349c9207fc9065cd211be91e8828dff590b33d0ecb399e` | Unknown — ledger not inspected |
+| 7 | `007_live_restaurants.sql` | `ae705e1b04e9c0f6acaa875e4aa651f4da5d648bb271843b00867984442ae799` | Unknown — ledger not inspected |
+| 8 | `008_live_orders.sql` | `b948cf572fbdbe484224be751e6d2ad785cc60366ea4970df4f27a8fb71c9982` | Unknown — ledger not inspected |
+| 9 | `009_staff_memberships.sql` | `b10605736fca64198d0ea09fd3e4ed61804e876c35741bc3f45e34b8a16fdf88` | Unknown — ledger not inspected |
+| 10 | `010_staff_audit_truncate.sql` | `7364c3cb3def01e289f62417ff545e022967fe7563dadd97e4500151df4614dd` | Unknown — ledger not inspected |
+
+Migration origin verified against main file history: 007 first appeared in RS-02 commit [22cb817](https://github.com/anmolsansi/OrderlyApp/commit/22cb8172733c91678c553b7ffbcc3c8ab76b17e8); 008 in RS-03 [20f2c03](https://github.com/anmolsansi/OrderlyApp/commit/20f2c03c5f578e803259a446edc85e2566879287); 009 in RS-04 [4f4430e](https://github.com/anmolsansi/OrderlyApp/commit/4f4430e51e1b6584e429a7fa6f0a0c3f75b3d79b); 010 in RS-06 [32ebd26](https://github.com/anmolsansi/OrderlyApp/commit/32ebd2624d52171d814269b38180b1e6cb7f0e74). They did not originate in PR #96.
+
+## 3. Dependency & Schema Review (`007`–`010`)
+
+Inspected against a freshly upgraded PostgreSQL 16 schema during isolated rehearsal:
+
+1. **`007_live_restaurants.sql`** creates `live_restaurants` and `live_tables`:
+   - `live_restaurants.restaurant_id` -> `FOREIGN KEY` referencing `restaurants(id) ON DELETE RESTRICT` (depends on `001_initial.sql`).
+   - `live_restaurants.demo_owner_id` -> `FOREIGN KEY` referencing `guest_sessions(id) ON DELETE SET NULL` (depends on `002_guest_sessions.sql`).
+   - Check constraints: `catalog_version > 0`, `version > 0`, `timezone = 'Asia/Kolkata'`.
+   - `live_tables.restaurant_id` -> `FOREIGN KEY` referencing `live_restaurants(restaurant_id) ON DELETE RESTRICT`, `UNIQUE (restaurant_id, label)`, label length `1..30`.
+2. **`008_live_orders.sql`** creates `live_carts`, `live_orders`, `live_order_events`, `live_payment_events`, `live_receipts`, `live_commands`, `live_guest_access` (depends on `002_guest_sessions.sql` and `007_live_restaurants.sql`):
+   - `live_carts` and `live_guest_access` reference `guest_sessions(id) ON DELETE CASCADE` and `live_restaurants` / `live_orders` `ON DELETE RESTRICT`.
+   - Append-only history tables `live_order_events`, `live_payment_events`, and `live_receipts` enforce immutability via `DELETE`/`UPDATE` triggers executing `live_reject_history_mutation()`.
+   - Strict constraints cover valid order statuses, currency `'INR'`, payment method (`'cash' | 'upi' | 'card' | 'other'`), payment reversal foreign/unique constraints, and receipt JSON snapshot consistency.
+3. **`009_staff_memberships.sql`** creates `live_memberships` and `live_membership_audit` (depends on `007_live_restaurants.sql`):
+   - Both reference `live_restaurants(restaurant_id) ON DELETE RESTRICT`.
+   - `live_memberships` restricts `role` to `'owner' | 'order_staff' | 'cashier'` with `version > 0`.
+   - `live_membership_audit` attaches immutable trigger `live_membership_audit_immutable` on `DELETE, UPDATE` executing `live_reject_history_mutation()`.
+4. **`010_staff_audit_truncate.sql`** depends on `008` and `009` tables and hardens `TRUNCATE` privileges on immutable history/audit tables.
+
+All four migrations are purely additive (`live_*` tables and permission hardening) and depend sequentially on `001` -> `002` -> `007` -> `008` -> `009` -> `010`.
+
+## 4. Identity, Privilege Separation & Render Free-Tier Constraints
+
+### Database Identity & Privilege Model
+
+- `backend/scripts/migrate.py` requires schema-owner/DDL privileges to create tables, functions, triggers, and insert into `schema_migrations`, and fails closed if any previously applied migration file has checksum drift (`Applied migration checksum drift detected: <version>`).
+- `backend/scripts/configure_staff_runtime.py --role <role>` (requiring explicit `ORDERLY_ENVIRONMENT` and `DATABASE_URL`) configures a **restricted API runtime role** (`LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) with minimal table grants verified in rehearsal:
+  - `guest_sessions`: `SELECT, INSERT, UPDATE, DELETE`
+  - `guest_carts`: `SELECT, INSERT, UPDATE, DELETE`
+  - `guest_orders`: `SELECT, INSERT` (no `UPDATE`, no `DELETE`)
+  - `order_idempotency`: `SELECT, INSERT`
+  - `restaurants`, `menu_items`, `live_restaurants`, `schema_migrations`: `SELECT`
+  - `live_memberships`: `SELECT, INSERT, UPDATE` (no `DELETE`)
+  - `live_membership_audit`: `INSERT` only (no `SELECT`, `UPDATE`, `DELETE`, or `TRUNCATE`)
+  - `TRUNCATE` blocked across `live_membership_audit`, `live_order_events`, and `live_payment_events`; DDL (`CREATE TABLE`) blocked in `public`.
+- `backend/app/staff_db_security.py` (`assert_staff_runtime_role`) explicitly rejects superuser/table-owner/privileged runtime roles with `MembershipError` (HTTP `503 storage_unavailable`, `"Try later"`).
+
+### Hosting and database provider identity
+
+Render hosts the web API. The repository's [stabilization runbook](stabilization.md) identifies the production Neon PostgreSQL connection, and [October staging evidence](../qa/st13-staging-2026-10-06.md) identifies the Neon OrderlyApp project and historical production branch. These records identify the documented provider as Neon, not Render PostgreSQL; the current production DSN-to-project/branch/database binding and current Neon plan/recovery capabilities remain unverified. An authorized operator must verify them privately before planning any migration. Do not expose connection strings or passwords.
+
+Render Free **web service** constraints (idle spin-down, ephemeral filesystem, paid-only pre-deploy command and limited interactive shell) explain the manual execution path; they do not establish database backup, expiration, or PITR policy. Render Free PostgreSQL documentation applies only if that database product is actually in use. Obtain current provider-specific backup and recovery capabilities for the verified Neon target; do not assume a retention window, PITR, or free replacement capacity. Stop if safe recovery would require unapproved spending.
+
+## 5. Impact on Existing Data & Guest Operations
+
+- Existing `001`–`006` data (`restaurants`, `menu_items`, `guest_sessions`, `guest_carts`, `guest_orders`, `order_idempotency`, legacy `carts`/`orders`) is untouched by `007`–`010` (all new foreign keys point outward from `live_*` to existing tables, adding zero destructive `ALTER`/`DROP` operations to existing tables).
+- Until the actual hosted ledger is inspected and the schema readiness gap is resolved with owner authorization:
+  - Guest catalog browsing remains functional once the backend wakes (`12` restaurants).
+  - `GET /health/ready` remains HTTP `503` (`schema: "missing_migrations"`).
+  - Live routes and `GET /api/orderly/live/staff/memberships` remain fail-closed (`503 storage_unavailable` when live mode is off, or unready).
+
+## 6. Isolated PostgreSQL 16 Rehearsal Evidence (`2026-12-05`)
+
+Executed against a disposable local PostgreSQL 16 cluster (`127.0.0.1:55432`) and Redis (`127.0.0.1:56379`) simulating a hypothetical 001–006-only state (not a verified hosted inventory) (`001`–`006` + 12 restaurants + synthetic session, cart, receipt, and idempotency rows):
+
+1. **Pre-migration state**:
+   - `GET /health/ready` returned HTTP `503` with `dependencies.schema: "missing_migrations"` and `error.fields: ["schema_migrations"]` (matching live Render behavior).
+   - `GET /v1/restaurants` returned HTTP `200` with `12` restaurants.
+2. **Pre-migration backup**:
+   - `pg_dump --format=custom --no-owner --no-acl` succeeded (`22,045` bytes).
+3. **Migration execution & idempotency**:
+   - `python backend/scripts/migrate.py` applied `007_live_restaurants.sql`, `008_live_orders.sql`, `009_staff_memberships.sql`, `010_staff_audit_truncate.sql` cleanly (`Migrations complete`).
+   - Immediate second `migrate.py` run completed with zero changes (`Migrations complete`).
+   - All 10 `schema_migrations` checksums matched Section 2 verbatim; baseline counts `(12 restaurants, 1 guest_session, 1 guest_cart, 1 guest_order, 1 order_idempotency)` remained intact; `GET /health/ready` transitioned to HTTP `200` (`dependencies.schema: "ok"`).
+4. **Privilege separation verification**:
+   - Created non-privileged role (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) and ran `configure_staff_runtime.py --role ...` (`ORDERLY_ENVIRONMENT=test`).
+   - Verified `TRUNCATE` on `live_membership_audit`, `live_order_events`, `live_payment_events`, `SELECT`/`DELETE` on `live_membership_audit`, `DELETE` on `guest_orders`/`live_memberships`, and `CREATE TABLE` all failed with `permission denied`.
+   - Verified `assert_staff_runtime_role` rejected owner/superuser connections (`MembershipError`, HTTP `503 storage_unavailable`) and accepted the restricted runtime role.
+5. **Checksum-drift fail-closed test**:
+   - Mutating a stored checksum in `schema_migrations` on a disposable database caused `migrate.py` to abort (`exit=1`, `RuntimeError: Applied migration checksum drift detected: 001_initial.sql`).
+6. **Recovery test**:
+   - Restored the pre-migration `.dump` into a clean disposable database via `pg_restore --single-transaction --exit-on-error --no-owner --no-acl`, verified restoration of `503 missing_migrations` + `12` catalog items, and verified re-running `migrate.py` cleanly recovered to `200 ready: true`.
+
+All temporary databases, roles, and dump files were dropped immediately after verification.
+
+## 7. Operator Runbook (not executed; explicit owner approval required)
+
+### Gate A — identify targets and inspect read-only
+
+Record the API deployment revision, provider, project, branch, database, endpoint, current role and maintenance/recovery capability. Inspect the configured production binding privately in the operator dashboard. Use an authorized read-only session to inspect `current_database()`, `current_user`, the exact migration ledger (versions/checksums/timestamps), relevant row counts, object owners, grants, role memberships, default privileges, and restricted API role behavior. Compare the ledger to the reviewed migration files; do not assume 001–006 or 007–010 status. If drift or unexpected inventory exists, stop and escalate.
+
+Record two distinct verified targets: **MIGRATION_TARGET** (the approved existing hosted database) and **RECOVERY_TARGET** (a separate empty replacement database/branch, preferably isolated locally for rehearsal). Verify provider/project/branch/database identifiers independently against the dashboard and connection identity, not just environment-variable names. Reject identical or ambiguous targets; never use migration credentials as recovery credentials. Use separate, least-privilege connections. No credential is printed, committed, or placed in a shared log.
+
+### Gate B — protected backup and recovery proof
+
+Obtain owner approval for the maintenance/write-safety plan before backup or migration. Agree on retention, encrypted storage, access, recovery point and recovery time objectives. Quiesce writes (including scheduled cleanup) only with separate approval, or design and test a consistent change-capture/reconciliation plan that preserves every committed write after the snapshot. If neither is possible, stop.
+
+Choose one exact absolute backup filename in an access-restricted encrypted directory on the authorized workstation. Set restrictive permissions (umask 077). Record that filename, timestamp, source identity, source revision, archive size and SHA-256 in a protected manifest; never use a glob. Use pg_dump custom format with the verified source connection. Preserve ownership/ACL metadata in the archive and separately record roles, grants, default privileges, ownership and required extensions without secrets. A logical dump does not automatically capture cluster-wide role definitions.
+
+Verify the SHA-256 and archive TOC. Restore the exact verified file **only** into the independently verified empty recovery target, using pg_restore single-transaction and exit-on-error, without --clean or --if-exists. If provider restrictions require --no-owner/--no-acl, explicitly reconstruct the reviewed ownership/grant mapping in the isolated target and verify it; never silently omit it. Validate schema ledger/checksums, catalog, session/cart/order/receipt counts and representative data integrity, constraints, immutability, and actual restricted-login guard and denial tests. Record results and the recovery target identity. Do not proceed on a failed rehearsal.
+
+### Gate C — production migration (separate explicit owner approval)
+
+Owner must approve the exact migration target, reviewed application SHA, ledger-derived migration set, backup manifest, successful isolated recovery evidence, maintenance window and write preservation plan. Recheck target identity and checksum immediately before execution. Run the existing migrate.py against the approved migration target only, with the reviewed migration files; verify idempotence and exact ledger/checksums afterward. No privilege changes unless separately authorized. Verify readiness 200/schema ok, guest data parity, and staff fail-closed behavior without enabling Clerk or live ordering. If any check fails, stop and preserve the existing database and incident evidence.
+
+### Gate D — recovery and cutover (separate explicit owner approval)
+
+Never restore into the existing hosted database by default. Never use destructive restore flags, DROP, or TRUNCATE on it. Retain the original database, capture post-backup changes and reconcile them into a separately verified replacement before cutover; prove consistency and obtain owner acceptance of recovery point/data preservation. If data cannot be preserved, stop. Reverify ownership/grants, actual restricted login, readiness, and catalog/receipt parity on the replacement. Only the owner may authorize the separate production connection cutover and write resumption. Keep the prior database protected until reconciliation and rollback/retention criteria pass. A code rollback alone is not database recovery.
+
+## 8. Tracking
+
+[Hosted schema readiness operations issue #99](https://github.com/anmolsansi/OrderlyApp/issues/99) tracks verified readiness failure, unknown applied inventory, provider verification, recovery and authorization gates. This is a production blocker, not a mandatory dependency of isolated synthetic RS-10. RS-10 remains gated by explicit CON-08 technical handoff under #92 / OPE-357. No hosted migration, restore, privilege change, credential change, activation or spending was performed or authorized by this document.
