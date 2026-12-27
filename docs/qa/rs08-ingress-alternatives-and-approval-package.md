@@ -110,6 +110,14 @@ New read-only script `backend/scripts/migration_preflight.py` (+ 4 unit tests in
 DATABASE_URL="<read-only-or-existing-operator-dsn>" python backend/scripts/migration_preflight.py --out /private/rs08-migration-preflight.json
 ```
 
+Or, within existing repository permissions and without disclosing any credential to a local shell, the opt-in CI job in `.github/workflows/ci.yml` runs the same read-only script using the existing `ORDERLY_CLEANUP_DATABASE_URL` Actions secret (masked by GitHub Actions, `PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=10000'`, sanitized artifact only):
+
+```bash
+gh workflow run ci.yml --ref <reviewed-branch-or-main> -f run_migration_preflight=true
+```
+
+A standalone manual workflow `.github/workflows/migration-preflight.yml` is also provided for use once merged to `main`. Neither path applies migrations or changes grants.
+
 Safety properties: `default_transaction_read_only=on` and `statement_timeout=10000` enforced in PostgreSQL; static whitelisted queries; expected 001–010 SHA-256 checksums from `backend/scripts/migrate.py`; reports `missing`, `extra`, `null_checksum`, `drift`, `ready`, identity (`current_database`, `current_user`, superuser/createdb/createrole flags, replica state), and aggregate row counts for catalog/guest/live tables; prints no DSN, credentials, or personal data; output file mode `0600`; exit code 2 when not ready.
 
 Existing [hosted migrations runbook](../runbooks/hosted-migrations.md) already contains Gates A–D (target verification, protected backup + isolated recovery proof, separate explicit production-migration approval, separate cutover approval), expected checksums, additive-only compatibility assessment for 007–010, restricted runtime role model, and rehearsal evidence. Fresh CI applies all 10 migrations and runs the complete backend suite + backup/restore rehearsal on every run.
@@ -163,6 +171,6 @@ Established from RS-08 ticket and PR #96 connected-verification record ([RS-08.m
 - **Next action:** Update RS-08.05 / #92 / `development.md`, then RS-10 may begin in isolation.
 
 ### D5 (separate, #99) — Authorize read-only migration preflight and later a planned migration
-- **Exact decision:** Authorize an operator to run `backend/scripts/migration_preflight.py` with read-only credentials, then separately review the resulting exact ledger and approve Gates B/C of [hosted-migrations.md](../runbooks/hosted-migrations.md) if remediation is required.
-- **Why approval required:** Production database inspection/mutation requires owner authorization. **Cost:** $0 for preflight; backup storage/PITR may cost money (must be approved separately). **Security:** read-only preflight, no secrets emitted. **Operational risk:** preflight read-only; production migration remains separately gated. **Reversibility:** read-only preflight has no side effects.
+- **Exact decision:** Confirm that the opt-in read-only CI preflight (`gh workflow run ci.yml -f run_migration_preflight=true`, using the existing masked `ORDERLY_CLEANUP_DATABASE_URL` secret with server-enforced read-only transaction) is authorized for ledger inspection, then separately review the resulting exact ledger and approve Gates B/C of [hosted-migrations.md](../runbooks/hosted-migrations.md) if remediation is required.
+- **Why approval required:** Production database inspection/mutation requires owner authorization; this confirms the existing cleanup secret may be used for read-only ledger diagnostics. **Cost:** $0 for preflight; backup storage/PITR may cost money (must be approved separately). **Security:** server-enforced `default_transaction_read_only=on`, no DSN/credentials/personal data emitted, sanitized artifact only. **Operational risk:** preflight is read-only and cannot wake the Render web service; production migration remains separately gated. **Reversibility:** read-only preflight has no side effects.
 - **Next action:** Run preflight, attach sanitized report to #99, decide on backup/recovery + migration window.
