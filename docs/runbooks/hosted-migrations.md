@@ -1,7 +1,7 @@
 # Hosted Database Migration Readiness & Operations Runbook (`007`–`010`)
 
 > [!IMPORTANT]
-> **Status as of December 5, 2026**: No hosted database migrations were executed during this review. Hosted readiness is blocked; the exact applied migration inventory has not been inspected. Owner authorization explicitly prohibits hosted database mutations, production migrations, hosted environment changes, or privilege alterations without separate approval. No readiness check has been bypassed.
+> **Status as of December 27, 2026**: No hosted database migrations were executed. Hosted readiness is blocked; the exact applied migration inventory has not been inspected with production credentials. `backend/scripts/migration_preflight.py` now provides an authorized **read-only** ledger/checksum/identity inspection path (see Gate A below) to replace the unknown-inventory blocker without any database writes. Owner authorization explicitly prohibits hosted database mutations, production migrations, hosted environment changes, or privilege alterations without separate approval. No readiness check has been bypassed.
 
 ## 1. Live Hosted Evidence (`2026-12-05`)
 
@@ -130,6 +130,14 @@ All temporary databases, roles, and dump files were dropped immediately after ve
 ### Gate A — identify targets and inspect read-only
 
 Record the API deployment revision, provider, project, branch, database, endpoint, current role and maintenance/recovery capability. Inspect the configured production binding privately in the operator dashboard. Use an authorized read-only session to inspect `current_database()`, `current_user`, the exact migration ledger (versions/checksums/timestamps), relevant row counts, object owners, grants, role memberships, default privileges, and restricted API role behavior. Compare the ledger to the reviewed migration files; do not assume 001–006 or 007–010 status. If drift or unexpected inventory exists, stop and escalate.
+
+**Read-only ledger preflight (implemented, awaiting authorized operator execution):** after the operator verifies the private DSN binding in the provider dashboard, run:
+
+```bash
+DATABASE_URL="<authorized-operator-readonly-dsn>" python backend/scripts/migration_preflight.py --out /private/rs08-migration-preflight.json
+```
+
+The script enforces `default_transaction_read_only=on` and `statement_timeout=10000` in PostgreSQL, executes only static whitelisted metadata/aggregate-count queries, compares the exact `schema_migrations` ledger (versions, SHA-256 checksums, NULL checksums, missing/extra/drift) against `backend/migrations/*.sql`, and emits sanitized JSON (file mode `0600`) containing no DSN, credentials, or personal data. Exit code `0` means all expected migrations are applied with matching checksums; exit code `2` means the ledger is incomplete or drifted. Four unit tests cover the checksum inventory, ledger comparison and fail-closed behavior (`backend/tests/test_migration_preflight.py`). Run this **before** deciding which migrations (if any) are missing; previous `/health/ready` 503 is not proof of a particular subset.
 
 Record two distinct verified targets: **MIGRATION_TARGET** (the approved existing hosted database) and **RECOVERY_TARGET** (a separate empty replacement database/branch, preferably isolated locally for rehearsal). Verify provider/project/branch/database identifiers independently against the dashboard and connection identity, not just environment-variable names. Reject identical or ambiguous targets; never use migration credentials as recovery credentials. Use separate, least-privilege connections. No credential is printed, committed, or placed in a shared log.
 
