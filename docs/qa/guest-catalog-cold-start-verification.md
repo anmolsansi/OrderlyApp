@@ -114,7 +114,49 @@ No OrderlyApp application requests were sent in this follow-up. The earlier DNS 
 - **Explicit Deferred Items under Governance PR #95**:
   - Formal contract freeze and independent security acceptance remain **deferred** (not waived) until synthetic verification milestone.
   - Hosted Clerk authentication and live restaurant ordering remain disabled.
-  - Hosted PostgreSQL schema readiness remains an open production blocker; exact ledger entries are unknown (`docs/runbooks/hosted-migrations.md`).
+  - Hosted PostgreSQL schema readiness remains an open production blocker; the exact ledger is now known read-only (`001`–`006` applied without checksums, `007`–`010` missing; `docs/runbooks/hosted-migrations.md`).
 - **Explicit Determination — Can `RS-10` Proceed?**:
   - **Technical compatibility**: Isolated synthetic `RS-10` development runs against disposable local and CI PostgreSQL databases migrated cleanly through `001`–`010` (plus `RS-10`'s planned additive migration), so the separate hosted readiness failure does **not** block isolated synthetic `RS-10` development.
   - **Governance gate**: `RS-10` **must NOT start yet** until: (1) PR #97 and the guest catalog reliability PR merge cleanly, (2) both independent cold gateway and browser tests plus warm catalog and staff fail-closed checks pass on the actual integrated deployment revisions, (3) owner explicitly approves the `CON-08` synthetic handoff packet and authorizes starting `RS-10`. Hosted production readiness and live staff activation remain separately blocked until the hosted migration ops runbook is approved and executed.
+
+## 6. `2026-12-27` execution record — automation, fresh CI, controlled checks, warm probes
+
+Source revision verified: `main` = `5cb511db2889e26a0f0f19f93873d204b2226635`; branch `fix/rs08-closeout-verification-tooling` (`a88abb1`) adds tooling/tests/docs only, no RS-08 runtime change.
+
+### Implemented repeatable runner (v2 hardened `2026-12-27`)
+`scripts/rs08-hosted-verification.mjs` (+ `scripts/rs08-hosted-verification.d.mts`, `tests/rs08-hosted-verification.test.ts`, **15/15 passing**) implements the full ordered sequence with explicit `PASS` / `FAIL` / `BLOCKED` / `INVALID` / `NOT_EXECUTED` semantics. It refuses cold probes without calibrated zero-ingress evidence (explicit numerical zero, allowed `evidenceKind`, coverage of direct traffic, known-probe validation, fresh window), refuses to reuse a warmed window for the browser check (`--state` + `validateColdWindowSeparation`), never issues health checks before a cold probe, only records a gateway probe anchor for an actually executed probe, fixes the Playwright `response`-before-`requestfinished` capture race, verifies all 12 canonical restaurant names + zero console errors + slow-start notice + strict anonymous denial envelope, uses `redirect: 'manual'` and 2 MiB caps, and sanitizes headers/request IDs. Exact commands and ingress/fallback details: [rs08-ingress-alternatives-and-approval-package.md](rs08-ingress-alternatives-and-approval-package.md).
+
+### Controlled behavioral checks (local, verified `2026-12-27`)
+- `npm run test`: 23 files / 435 tests passed (includes 15 runner v2 tests, 273+ gateway/API/catalog-loading tests).
+- `npx playwright test e2e/catalog-cold-start.spec.ts`: 5/5 passed in 24.1s (3s slow notice, transient 502 recovery, abort on navigation, 503 fail-closed with zero fake restaurants, Clerk independence).
+- `npm run typecheck` and `npm run lint`: passed (0 errors, 19 pre-existing warnings).
+- Local disposable PostgreSQL 16.13 rehearsal passed (`migration_preflight.py` v2, schema-drift exit `3`, `pg_dump`/`pg_restore`, atomic rollback, `migrate.py` `178.4 ms` / `161.3 ms` idempotency, `sim_owner` rejection, `sim_runtime` 7/7 `SQLSTATE 42501` denials, checksum-drift fail-closed, teardown complete). Backend preflight/guard unit tests: 8/8 passed (`test_compose_staff_credentials.py` requires Docker config access outside sandbox; covered by CI).
+- Public-repo security hardening: `.github/workflows/ci.yml` (`readonly-migration-preflight`) and `.github/workflows/migration-preflight.yml` now run `--summary-only` with no uploaded DB metadata artifact; prior artifact `rs08-readonly-migration-preflight-52167467918` remains on run `52167467918` pending owner retention/deletion decision.
+
+### Read-only hosted probes actually performed (warm only — these invalidate a cold window)
+These were diagnostic probes **without** admissible zero-ingress windows; they are **not** cold-start acceptance evidence:
+
+| UTC | Endpoint | Status | Elapsed | Recorded result |
+| --- | --- | --- | --- | --- |
+| ~20:13 | `GET https://orderlyapp.onrender.com/health/live` | `200` | `13.570s` | `source_sha=5cb511db2889e26a0f0f19f93873d204b2226635` |
+| ~20:13 | `GET https://orderly-app-eight.vercel.app/api/orderly/restaurants` | `200` | `14.883s` | 12 restaurants |
+| ~20:15 | `GET https://orderlyapp.onrender.com/health/ready` | `503` | `0.470s` | `schema: missing_migrations` (#99 / OPE-359) |
+| ~20:16 | Runner `--run warm,staff,health` | `PASS` (warm), `PASS` (staff), `PASS` (live), readiness `503` observed | see `/private` report | Warm catalog 12 restaurants; `/staff/sign-in` 200 with `"Staff sign-in is unavailable."`; anonymous `/api/orderly/live/staff/memberships` 503 `storage_unavailable`; live SHA matched; readiness 503 `missing_migrations` |
+
+### Ingress alternatives investigated (actual tools)
+No Render/Linear MCP resources are exposed in this harness (`opencode.list_mcp_resources` empty); `render` and `vercel` CLIs and `RENDER_*`/`VERCEL_*` tokens are absent; `dashboard.render.com/web/tea-d7so32sm0tmc73dc3cp0` redirects to `/login-next`. Empty Render metric series cannot prove zero (known-traffic coverage gap). Calibrated read-only Render application/request logs + owner count-only confirmation remain the only free admissible path; application-level logging alone cannot observe pre-app/platform-rejected ingress; controlled CI rehearsal provides strong behavioral evidence but cannot replace the public-deployment contract without owner approval. Full 12-option matrix and consolidated decisions D1–D5: [rs08-ingress-alternatives-and-approval-package.md](rs08-ingress-alternatives-and-approval-package.md).
+
+## 7. Fresh GitHub Actions execution (`2026-12-27`, work branch)
+
+RS-08 runtime source is unchanged from `main@5cb511d`; only tooling, tests, workflows and docs were added on `fix/rs08-closeout-verification-tooling`.
+
+| Run | Head SHA | Purpose | Outcome |
+| --- | --- | --- | --- |
+| [`52166749418`](https://github.com/anmolsansi/OrderlyApp/actions/runs/52166749418) | `1df22514` | Fresh backend/Postgres/Redis + web + E2E after runner/preflight/doc additions | Success (7/7) |
+| [`52167467918`](https://github.com/anmolsansi/OrderlyApp/actions/runs/52167467918) | `c7aee555` | Same gates **plus** opt-in server-enforced read-only hosted migration ledger preflight | Success (8/8); sanitized artifact `rs08-readonly-migration-preflight-52167467918` (`comparison.missing = [007, 008, 009, 010]`, `ready = false`, exit 2) |
+| [`52168009332`](https://github.com/anmolsansi/OrderlyApp/actions/runs/52168009332) | `a88abb11` | Final branch state after runner state-anchor safety fix | Success (7/7, preflight skipped by default) |
+
+Exact counts from [`52167467918`](https://github.com/anmolsansi/OrderlyApp/actions/runs/52167467918): backend `447 passed` with PostgreSQL 16 + Redis, all 10 migrations applied and `Backup/restore verified complete receipt and 10 migration checksums`; frontend `2 passed` (shared contract) + `23 test files / 431 tests passed`, typecheck and lint 0 errors; Chromium runtime, local fixture preview E2E `2 passed`, API product E2E `63 passed`, and release candidate evidence all succeeded. Final run `52168009332` repeated all 7 standard gates successfully on the exact final branch head (with 12/12 runner tests locally).
+
+### Current gate status
+Cold gateway (Window A), independent cold browser (Window B), owner containment/teardown confirmation (D3), and exact-version `CON-08` synthetic handoff (D4) remain **BLOCKED / pending external owner action**. Hosted schema remediation (#99 / OPE-359) has a known exact ledger and awaits owner decision D5 (Gates B/C). No hosted mutation, acceptance, or RS-10 start.
