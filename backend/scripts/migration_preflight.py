@@ -62,6 +62,16 @@ def compare_ledger(
     }
 
 
+def ledger_query_for_columns(columns: list[str]) -> str:
+    if "checksum_sha256" in columns and "applied_at" in columns:
+        return "SELECT version, checksum_sha256, applied_at FROM public.schema_migrations ORDER BY version"
+    if "checksum_sha256" in columns:
+        return "SELECT version, checksum_sha256 FROM public.schema_migrations ORDER BY version"
+    if "applied_at" in columns:
+        return "SELECT version, applied_at FROM public.schema_migrations ORDER BY version"
+    return "SELECT version FROM public.schema_migrations ORDER BY version"
+
+
 def collect_readonly_snapshot(url: str, expected: dict[str, str]) -> dict[str, Any]:
     import psycopg
     from psycopg.rows import dict_row
@@ -83,12 +93,23 @@ def collect_readonly_snapshot(url: str, expected: dict[str, str]) -> dict[str, A
             ).fetchone()
             applied: dict[str, str | None] = {}
             applied_at: dict[str, str] = {}
+            ledger_columns: list[str] = []
             if identity["has_ledger"]:
-                for row in conn.execute(
-                    "SELECT version, checksum_sha256, applied_at FROM public.schema_migrations ORDER BY version"
-                ).fetchall():
-                    applied[row["version"]] = row["checksum_sha256"]
-                    applied_at[row["version"]] = row["applied_at"].isoformat()
+                ledger_columns = [
+                    row["column_name"]
+                    for row in conn.execute(
+                        """
+                        SELECT column_name FROM information_schema.columns
+                        WHERE table_schema = 'public' AND table_name = 'schema_migrations'
+                        ORDER BY ordinal_position
+                        """
+                    ).fetchall()
+                ]
+                ledger_query = ledger_query_for_columns(ledger_columns)
+                for row in conn.execute(ledger_query).fetchall():
+                    applied[row["version"]] = row.get("checksum_sha256")
+                    value = row.get("applied_at")
+                    applied_at[row["version"]] = value.isoformat() if value is not None else ""
 
             counts: dict[str, int | None] = {}
             for table in COUNT_TABLES:
@@ -107,6 +128,7 @@ def collect_readonly_snapshot(url: str, expected: dict[str, str]) -> dict[str, A
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "read_only_enforced": True,
         "identity": dict(identity),
+        "schema_migrations_columns": ledger_columns,
         "expected_migrations": expected,
         "applied_migrations": applied,
         "applied_at": applied_at,

@@ -15,6 +15,7 @@ _preflight = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_preflight)
 compare_ledger = _preflight.compare_ledger
 expected_migrations = _preflight.expected_migrations
+ledger_query_for_columns = _preflight.ledger_query_for_columns
 
 
 def test_expected_inventory_matches_runbook_checksums():
@@ -42,6 +43,17 @@ def test_compare_ledger_detects_missing_drift_null_and_extra():
     }
     assert compare_ledger(expected, {"001": "a", "003": "c"})["missing"] == ["002"]
     assert compare_ledger(expected, {"001": "bad", "002": "b"})["drift"] == ["001"]
+
+
+def test_ledger_query_adapts_to_missing_checksum_column():
+    assert ledger_query_for_columns(["version"]) == (
+        "SELECT version FROM public.schema_migrations ORDER BY version"
+    )
+    assert "checksum_sha256" in ledger_query_for_columns(
+        ["version", "checksum_sha256"]
+    )
+    assert "applied_at" in ledger_query_for_columns(["version", "applied_at"])
+    assert ledger_query_for_columns(["version", "checksum_sha256", "applied_at"]).count(",") == 2
 
 
 def test_cli_fails_closed_without_database_url(monkeypatch):
