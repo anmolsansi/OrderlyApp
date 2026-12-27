@@ -130,8 +130,17 @@ describe('rs08 hosted verification runner', () => {
       '--state', statePath,
     ]));
     expect(report.results[0].status).toBe('BLOCKED');
-    const persisted = JSON.parse(await readFile(statePath, 'utf8'));
-    expect(persisted).toEqual({});
+    await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+
+    await writeFile(statePath, JSON.stringify({ lastGatewayProbeAt: '2026-12-27T10:00:10Z' }));
+    const second = await run(parseArgs([
+      'node', 'script', '--run', 'cold-gateway',
+      '--state', statePath,
+    ]));
+    expect(second.results[0].status).toBe('BLOCKED');
+    expect(JSON.parse(await readFile(statePath, 'utf8'))).toEqual({
+      lastGatewayProbeAt: '2026-12-27T10:00:10Z',
+    });
   });
 
   it('emits NOT_EXECUTED for every check on dry-run', async () => {
