@@ -122,6 +122,18 @@ describe('rs08 hosted verification runner', () => {
     expect(persisted.lastGatewayProbeAt).toBe('2026-12-27T10:00:10Z');
   });
 
+  it('does not record a gateway probe anchor when cold-gateway is BLOCKED', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'rs08-runner-'));
+    const statePath = path.join(dir, 'state.json');
+    const report = await run(parseArgs([
+      'node', 'script', '--run', 'cold-gateway',
+      '--state', statePath,
+    ]));
+    expect(report.results[0].status).toBe('BLOCKED');
+    const persisted = JSON.parse(await readFile(statePath, 'utf8'));
+    expect(persisted).toEqual({});
+  });
+
   it('emits NOT_EXECUTED for every check on dry-run', async () => {
     const report = await run(parseArgs(['node', 'script', '--dry-run', '--run', 'cold-gateway,warm']));
     expect(report.results.map(r => r.status)).toEqual(['NOT_EXECUTED', 'NOT_EXECUTED']);

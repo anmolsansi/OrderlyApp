@@ -310,11 +310,15 @@ export async function run(args) {
     if (check === 'cold-gateway') {
       const gatewayResult = await runColdGateway(args, await loadEvidence(args.ingressEvidencePath));
       report.results.push(gatewayResult);
-      gatewayProbeAt = gatewayResult.at;
-      if (args.statePath) {
-        state = { lastGatewayProbeAt: gatewayProbeAt, lastGatewayProbeResult: gatewayResult.status, environment: args.environment ?? null };
-        await fs.mkdir(path.dirname(path.resolve(args.statePath)), { recursive: true });
-        await fs.writeFile(path.resolve(args.statePath), JSON.stringify(state, null, 2) + '\n', 'utf8');
+      // Only an actually executed gateway probe may start the browser idle-window clock.
+      // BLOCKED/INVALID/NOT_EXECUTED results must never create a separation anchor.
+      if (gatewayResult.status === 'PASS' || gatewayResult.status === 'FAIL') {
+        gatewayProbeAt = gatewayResult.at;
+        if (args.statePath) {
+          state = { lastGatewayProbeAt: gatewayProbeAt, lastGatewayProbeResult: gatewayResult.status, environment: args.environment ?? null };
+          await fs.mkdir(path.dirname(path.resolve(args.statePath)), { recursive: true });
+          await fs.writeFile(path.resolve(args.statePath), JSON.stringify(state, null, 2) + '\n', 'utf8');
+        }
       }
     } else if (check === 'cold-browser') {
       report.results.push(await runColdBrowser(args, await loadEvidence(args.browserIngressEvidencePath ?? args.ingressEvidencePath), gatewayProbeAt));
