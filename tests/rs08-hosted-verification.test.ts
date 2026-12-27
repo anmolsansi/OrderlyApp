@@ -117,7 +117,7 @@ describe('rs08 hosted verification runner', () => {
       '--browser-ingress-evidence', evidencePath,
     ]));
     expect(report.results[0].status).toBe('BLOCKED');
-    expect(report.results[0].problems.join(' ')).toMatch(/precedes the gateway probe/);
+    expect(report.results[0].problems?.join(' ')).toMatch(/precedes the gateway probe/);
     const persisted = JSON.parse(await readFile(statePath, 'utf8'));
     expect(persisted.lastGatewayProbeAt).toBe('2026-12-27T10:00:10Z');
   });
