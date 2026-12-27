@@ -4,7 +4,7 @@
  *
  * Safety rules:
  * - Does NOT perform health checks before a cold probe.
- * - Requires explicit ingress evidence before marking a cold probe PASS.
+ * - Requires explicit calibrated ingress evidence before executing a cold probe.
  * - Requires a separate idle window for gateway and browser cold probes.
  * - Never prints secrets/cookies/tokens; records sanitized request IDs only.
  * - Emits PASS/FAIL/BLOCKED/INVALID/NOT_EXECUTED per check.
@@ -13,6 +13,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import console from 'node:console';
+import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 
 const DEFAULTS = {
@@ -23,6 +24,28 @@ const DEFAULTS = {
   browserTimeoutMs: 30_000,
   slowNoticeMs: 3_000,
 };
+
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const ALLOWED_EVIDENCE_KINDS = new Set([
+  'platform-metrics',
+  'calibrated-app-logs',
+  'count-only-support',
+]);
+
+export const CANONICAL_RESTAURANT_NAMES = [
+  "Mario's Pizza Lab",
+  'Slice Station',
+  'Dough & Co.',
+  'Neapolitan Nova',
+  'Detroit Depth',
+  'Vegan Vinyl Pizza',
+  'Chicago Square Cut',
+  'California Crust Co.',
+  'Midnight Marinara',
+  'Brooklyn Basil Works',
+  'Mountain Pie Lodge',
+  'Spice Route Pizza',
+];
 
 export function parseArgs(argv) {
   const args = { ...DEFAULTS, checks: [] };
@@ -59,11 +82,14 @@ export function validateIngressEvidence(evidence, { now = Date.now(), idleMinute
     if (evidence.observedRequestCount !== 0 && evidence.observedRequestCount !== '0') {
       problems.push(`${label}.observedRequestCount must be explicitly 0 (numerical zero, not an empty series)`);
     }
-    if (!evidence.evidenceKind) problems.push(`${label}.evidenceKind is required (platform-metrics|calibrated-app-logs|count-only-support)`);
+    if (!evidence.evidenceKind || !ALLOWED_EVIDENCE_KINDS.has(evidence.evidenceKind)) {
+      problems.push(`${label}.evidenceKind must be one of platform-metrics|calibrated-app-logs|count-only-support`);
+    }
     if (evidence.windowStart && evidence.windowEnd) {
       const start = Date.parse(evidence.windowStart);
       const end = Date.parse(evidence.windowEnd);
       if (Number.isNaN(start) || Number.isNaN(end)) problems.push(`${label} window timestamps are invalid`);
+      else if (end <= start) problems.push(`${label}.windowEnd must be after windowStart`);
       else {
         const minutes = (end - start) / 60000;
         if (minutes < idleMinutes) problems.push(`${label} window is ${minutes.toFixed(1)}m < required ${idleMinutes}m`);
@@ -93,10 +119,12 @@ export function validateColdWindowSeparation(evidence, gatewayProbeAt, { now = D
   }
   const problems = [];
   if (start < probeAt) problems.push(`${label}.windowStart precedes the gateway probe; not an independent window`);
+  if (end <= start) problems.push(`${label}.windowEnd must be after windowStart`);
   const elapsedMinutes = (end - probeAt) / 60000;
   if (elapsedMinutes < idleMinutes) {
     problems.push(`${label}: only ${elapsedMinutes.toFixed(1)}m since gateway probe < required ${idleMinutes}m`);
   }
+  if (end > now + 5 * 60000) problems.push(`${label}.windowEnd is in the future`);
   if (now - end > 10 * 60000) problems.push(`${label}.windowEnd is stale (>10m old)`);
   return { ok: problems.length === 0, problems };
 }
@@ -113,38 +141,157 @@ export function sanitizeHeaders(headers) {
 export function evaluateCatalogPayload(body) {
   const problems = [];
   if (!Array.isArray(body)) return { ok: false, problems: ['response body is not a JSON array'], count: 0, names: [] };
-  const names = body.map(r => r && typeof r === 'object' ? r.name : undefined);
-  if (body.length !== 12) problems.push(`expected 12 restaurants, got ${body.length}`);
-  const required = ['Brooklyn Basil Works', 'Vegan Vinyl Pizza'];
-  for (const name of required) if (!names.includes(name)) problems.push(`missing expected restaurant ${name}`);
-  const bad = body.find(r => !r || typeof r !== 'object' || typeof r.id !== 'string' || typeof r.name !== 'string');
-  if (bad !== undefined) problems.push('restaurant entry missing required string id/name');
-  return { ok: problems.length === 0, problems, count: body.length, names: names.slice(0, 3) };
+  const names = body.map(r => (r && typeof r === 'object' ? r.name : undefined));
+  const ids = body.map(r => (r && typeof r === 'object' ? r.id : undefined));
+  if (body.length !== CANONICAL_RESTAURANT_NAMES.length) {
+    problems.push(`expected ${CANONICAL_RESTAURANT_NAMES.length} restaurants, got ${body.length}`);
+  }
+  for (const name of CANONICAL_RESTAURANT_NAMES) {
+    if (!names.includes(name)) problems.push(`missing expected restaurant ${name}`);
+  }
+  const bad = body.find(r => !r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || typeof r.name !== 'string' || !r.name);
+  if (bad !== undefined) problems.push('restaurant entry missing required non-empty string id/name');
+  const uniqueIds = new Set(ids.filter(id => typeof id === 'string' && id));
+  if (uniqueIds.size !== body.length) problems.push('duplicate or missing restaurant ids detected');
+  return { ok: problems.length === 0, problems, count: body.length, names: names.slice(0, 12) };
+}
+
+export function evaluateStaffMembershipDenial(status, body) {
+  const problems = [];
+  if (status !== 503) problems.push(`anonymous memberships expected HTTP 503, got ${status}`);
+  const allowedTopKeys = new Set(['error']);
+  const allowedErrorKeys = new Set(['code', 'message', 'request_id', 'fields']);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    problems.push('anonymous memberships response body must be a JSON object');
+    return { ok: false, problems };
+  }
+  const unexpectedTop = Object.keys(body).filter(k => !allowedTopKeys.has(k));
+  if (unexpectedTop.length > 0) problems.push(`unexpected top-level keys in denial response: ${unexpectedTop.join(',')}`);
+  const err = body.error;
+  if (!err || typeof err !== 'object' || Array.isArray(err)) {
+    problems.push('anonymous memberships response missing error envelope');
+    return { ok: false, problems };
+  }
+  const unexpectedErrorKeys = Object.keys(err).filter(k => !allowedErrorKeys.has(k));
+  if (unexpectedErrorKeys.length > 0) problems.push(`unexpected error envelope keys: ${unexpectedErrorKeys.join(',')}`);
+  if (err.code !== 'storage_unavailable') problems.push(`anonymous memberships expected error.code=storage_unavailable, got ${JSON.stringify(err.code)}`);
+  if (err.fields !== undefined && (!Array.isArray(err.fields) || err.fields.length > 0)) {
+    problems.push('anonymous memberships denial response should not expose field values');
+  }
+  const serialized = JSON.stringify({ ...body, error: { ...err, code: undefined } });
+  if (/restaurant_id|clerk_user_id|"role"|"memberships"|bearer |eyJ/i.test(serialized)) {
+    problems.push('anonymous memberships denial response may leak private data');
+  }
+  return { ok: problems.length === 0, problems };
+}
+
+export function evaluateBrowserCatalogRequests(catalogRequests) {
+  const problems = [];
+  let retryObserved = false;
+  if (!Array.isArray(catalogRequests) || catalogRequests.length === 0) {
+    return { ok: false, retryObserved: false, problems: ['expected at least 1 catalog request, saw 0'] };
+  }
+  if (catalogRequests.length === 1) {
+    const first = catalogRequests[0];
+    if (first.status !== 200) problems.push(`catalog request expected HTTP 200, got ${first.status ?? first.failure ?? 'unknown'}`);
+  } else if (catalogRequests.length === 2) {
+    const [first, second] = catalogRequests;
+    const transient = first.status === 502 || first.status === 504 || Boolean(first.failure);
+    if (!transient) problems.push(`unexpected duplicate catalog request after status ${first.status ?? 'unknown'}`);
+    else retryObserved = true;
+    if (second.status !== 200) problems.push(`retried catalog request expected HTTP 200, got ${second.status ?? second.failure ?? 'unknown'}`);
+  } else {
+    problems.push(`expected 1 catalog request (or at most 1 bounded retry), saw ${catalogRequests.length}`);
+  }
+  return { ok: problems.length === 0, retryObserved, problems };
 }
 
 export function result(name, status, details = {}) {
   return { name, status, at: new Date().toISOString(), ...details };
 }
 
-async function fetchJson(url, timeoutMs) {
+async function readBoundedText(res, maxBytes = MAX_RESPONSE_BYTES) {
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const text = await res.text();
+    if (globalThis.Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error(`response exceeded ${maxBytes} byte cap`);
+    }
+    return text;
+  }
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`response exceeded ${maxBytes} byte cap`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return globalThis.Buffer.concat(chunks.map(c => globalThis.Buffer.from(c))).toString('utf8');
+}
+
+async function fetchBounded(url, timeoutMs, accept = 'application/json') {
   const started = performance.now();
   const controller = new globalThis.AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await globalThis.fetch(url, { signal: controller.signal, headers: { accept: 'application/json' } });
-    const text = await res.text();
-    let json;
-    try { json = JSON.parse(text); } catch { json = undefined; }
+    const res = await globalThis.fetch(url, {
+      signal: controller.signal,
+      redirect: 'manual',
+      headers: { accept },
+    });
+    const text = await readBoundedText(res);
     return {
       ok: res.ok,
       status: res.status,
       elapsedMs: Math.round(performance.now() - started),
       headers: sanitizeHeaders(res.headers),
-      json,
-      textPreview: json === undefined ? text.slice(0, 200) : undefined,
+      text,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      elapsedMs: Math.round(performance.now() - started),
+      headers: {},
+      text: '',
+      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
     };
   } finally {
     globalThis.clearTimeout(timer);
+  }
+}
+
+async function fetchJson(url, timeoutMs) {
+  const res = await fetchBounded(url, timeoutMs, 'application/json');
+  let json;
+  if (res.text) {
+    try { json = JSON.parse(res.text); } catch { json = undefined; }
+  }
+  return {
+    ok: res.ok,
+    status: res.status,
+    elapsedMs: res.elapsedMs,
+    headers: res.headers,
+    json,
+    error: res.error,
+    textPreview: json === undefined && res.text ? res.text.slice(0, 200) : undefined,
+  };
+}
+
+function isCatalogPath(urlString) {
+  try {
+    return new globalThis.URL(urlString).pathname === '/api/orderly/restaurants';
+  } catch {
+    return false;
   }
 }
 
@@ -157,10 +304,19 @@ async function runColdGateway(args, ingressEvidence) {
   const observed = await fetchJson(url, args.gatewayTimeoutMs);
   const payload = evaluateCatalogPayload(observed.json);
   const problems = [...payload.problems];
+  if (observed.error) problems.push(`request failed: ${observed.error}`);
   if (observed.status !== 200) problems.push(`expected HTTP 200, got ${observed.status}`);
   if (observed.elapsedMs > args.gatewayTimeoutMs) problems.push(`elapsed ${observed.elapsedMs}ms exceeded ${args.gatewayTimeoutMs}ms`);
   return result('cold-gateway', problems.length === 0 ? 'PASS' : 'FAIL', {
-    url, ...observed, payload, problems, ingressEvidenceSource: ingressEvidence.source,
+    url,
+    ...observed,
+    payload,
+    frontendShaVerified: args.expectedFrontendSha ? false : null,
+    frontendShaNote: args.expectedFrontendSha
+      ? 'Vercel deployment SHA is not exposed in catalog response headers; verify independently via deployment metadata'
+      : undefined,
+    problems,
+    ingressEvidenceSource: ingressEvidence.source,
   });
 }
 
@@ -181,44 +337,101 @@ async function runColdBrowser(args, ingressEvidence, gatewayProbeAt) {
   const context = await browser.newContext();
   const page = await context.newPage();
   const consoleErrors = [];
-  const requests = [];
-  page.on('console', msg => { if (msg.type() === 'error' || msg.type() === 'pageerror') consoleErrors.push(msg.text()); });
+  const requestMap = new Map();
+  const catalogRequests = [];
+
+  page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
   page.on('pageerror', err => consoleErrors.push(String(err)));
-  page.on('requestfinished', req => { if (req.url().includes('/api/orderly/restaurants')) requests.push({ url: req.url(), status: null }); });
-  page.on('response', async res => {
-    if (res.url().includes('/api/orderly/restaurants')) {
-      const entry = requests.find(r => r.url === res.url() && r.status === null);
-      if (entry) { entry.status = res.status(); entry.requestId = res.headers()['x-request-id']; entry.vercelId = res.headers()['x-vercel-id']; }
+  page.on('request', req => {
+    if (isCatalogPath(req.url())) {
+      const entry = { url: req.url(), method: req.method(), status: null, requestId: null, vercelId: null, failure: null, startedAtMs: Math.round(performance.now()), durationMs: null };
+      requestMap.set(req, entry);
+      catalogRequests.push(entry);
     }
   });
+  page.on('response', res => {
+    const req = res.request();
+    if (isCatalogPath(req.url())) {
+      const entry = requestMap.get(req) ?? { url: req.url(), method: req.method(), status: null, requestId: null, vercelId: null, failure: null, startedAtMs: null, durationMs: null };
+      if (!requestMap.has(req)) {
+        requestMap.set(req, entry);
+        catalogRequests.push(entry);
+      }
+      entry.status = res.status();
+      const headers = res.headers();
+      entry.requestId = headers['x-request-id'] ?? null;
+      entry.vercelId = headers['x-vercel-id'] ?? null;
+    }
+  });
+  page.on('requestfinished', req => {
+    const entry = requestMap.get(req);
+    if (entry && entry.startedAtMs !== null) entry.durationMs = Math.round(performance.now()) - entry.startedAtMs;
+  });
+  page.on('requestfailed', req => {
+    const entry = requestMap.get(req);
+    if (entry) {
+      entry.failure = req.failure()?.errorText ?? 'request_failed';
+      if (entry.startedAtMs !== null) entry.durationMs = Math.round(performance.now()) - entry.startedAtMs;
+    }
+  });
+
   const started = performance.now();
   const url = `${args.frontendUrl.replace(/\/$/, '')}/restaurants`;
+  let slowNoticeSeen = false;
+  const slowNoticeAbort = new globalThis.AbortController();
+  const watchSlowNotice = async () => {
+    try {
+      await page.getByText('Waking catalog service…').waitFor({ state: 'visible', timeout: args.browserTimeoutMs });
+      if (!slowNoticeAbort.signal.aborted) slowNoticeSeen = true;
+    } catch {
+      // Expected if catalog renders before SLOW_CATALOG_NOTICE_MS (3s)
+    }
+  };
+
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: args.browserTimeoutMs });
-    const slowNotice = page.getByText('Waking catalog service…');
-    const slowNoticeVisible = await slowNotice.isVisible().catch(() => false);
-    // wait for either restaurant content or error
+    const slowWatch = watchSlowNotice();
     const outcome = await Promise.race([
       page.getByRole('heading', { name: 'Brooklyn Basil Works' }).waitFor({ timeout: args.browserTimeoutMs }).then(() => 'catalog').catch(() => null),
       page.getByText('Catalog unavailable').waitFor({ timeout: args.browserTimeoutMs }).then(() => 'error').catch(() => null),
     ]);
+    slowNoticeAbort.abort();
+    await slowWatch.catch(() => undefined);
     const elapsedMs = Math.round(performance.now() - started);
     const bodyText = await page.locator('body').innerText();
-    const count = (bodyText.match(/Open menu|Closed|delivery/gi) || []).length;
-    const hasBrooklyn = bodyText.includes('Brooklyn Basil Works');
-    const hasVeganVinyl = bodyText.includes('Vegan Vinyl Pizza');
-    const problems = [];
-    if (outcome !== 'catalog') problems.push(`expected catalog render, got ${outcome ?? 'timeout'}`);
-    if (!hasBrooklyn || !hasVeganVinyl) problems.push('expected restaurant names not rendered');
-    if (elapsedMs > args.browserTimeoutMs) problems.push(`elapsed ${elapsedMs}ms exceeded ${args.browserTimeoutMs}ms`);
-    const catalogRequests = requests.filter(r => r.url.includes('/api/orderly/restaurants'));
-    if (catalogRequests.length !== 1) problems.push(`expected 1 catalog request, saw ${catalogRequests.length}`);
-    return result('cold-browser', problems.length === 0 ? 'PASS' : 'FAIL', {
-      url, elapsedMs, slowNoticeVisibleInitially: slowNoticeVisible, outcome, catalogRequests,
-      renderedSignals: { hasBrooklyn, hasVeganVinyl, countHint: count },
-      consoleErrors: consoleErrors.slice(0, 10), problems, ingressEvidenceSource: ingressEvidence.source,
+    const missingNames = CANONICAL_RESTAURANT_NAMES.filter(name => !bodyText.includes(name));
+    const hasPlaceholderNotice = bodyText.includes('No placeholder catalog is loaded.') ? false : null;
+    const reqCheck = evaluateBrowserCatalogRequests(catalogRequests);
+    const runProblems = [...reqCheck.problems];
+    if (outcome !== 'catalog') runProblems.push(`expected catalog render, got ${outcome ?? 'timeout'}`);
+    if (missingNames.length > 0) runProblems.push(`missing rendered restaurants: ${missingNames.join(', ')}`);
+    if (elapsedMs > args.browserTimeoutMs) runProblems.push(`elapsed ${elapsedMs}ms exceeded ${args.browserTimeoutMs}ms`);
+    if (consoleErrors.length > 0) runProblems.push(`console/page errors observed (${consoleErrors.length})`);
+    if (elapsedMs >= args.slowNoticeMs + 1_500 && !slowNoticeSeen) {
+      runProblems.push(`slow-start notice did not appear despite ${elapsedMs}ms load (>= ${args.slowNoticeMs}ms threshold)`);
+    }
+    const sanitizedRequests = catalogRequests.map(({ url: u, method, status, requestId, vercelId, failure, durationMs }) => ({
+      url: u, method, status, requestId, vercelId, failure, durationMs,
+    }));
+    return result('cold-browser', runProblems.length === 0 ? 'PASS' : 'FAIL', {
+      url,
+      elapsedMs,
+      slowNoticeSeen,
+      retryObserved: reqCheck.retryObserved,
+      outcome,
+      catalogRequests: sanitizedRequests,
+      renderedSignals: {
+        renderedCanonicalCount: CANONICAL_RESTAURANT_NAMES.length - missingNames.length,
+        missingNames,
+        hasPlaceholderNotice,
+      },
+      consoleErrors: consoleErrors.slice(0, 10),
+      frontendShaVerified: args.expectedFrontendSha ? false : null,
+      problems: runProblems,
+      ingressEvidenceSource: ingressEvidence.source,
     });
   } finally {
+    slowNoticeAbort.abort();
     await context.close();
     await browser.close();
   }
@@ -228,26 +441,30 @@ async function runWarmChecks(args) {
   const frontend = args.frontendUrl.replace(/\/$/, '');
   const catalog = await fetchJson(`${frontend}/api/orderly/restaurants`, args.gatewayTimeoutMs);
   const payload = evaluateCatalogPayload(catalog.json);
-  return result('warm-catalog', catalog.status === 200 && payload.ok ? 'PASS' : 'FAIL', { response: catalog, payload });
+  const problems = [...payload.problems];
+  if (catalog.error) problems.push(`request failed: ${catalog.error}`);
+  if (catalog.status !== 200) problems.push(`warm catalog expected HTTP 200, got ${catalog.status}`);
+  if (catalog.elapsedMs > args.gatewayTimeoutMs) problems.push(`elapsed ${catalog.elapsedMs}ms exceeded ${args.gatewayTimeoutMs}ms`);
+  return result('warm-catalog', problems.length === 0 ? 'PASS' : 'FAIL', { response: catalog, payload, problems });
 }
 
 async function runStaffChecks(args) {
   const frontend = args.frontendUrl.replace(/\/$/, '');
-  const started = performance.now();
-  const signIn = await globalThis.fetch(`${frontend}/staff/sign-in`, { headers: { accept: 'text/html' } });
-  const html = await signIn.text();
-  const signInElapsedMs = Math.round(performance.now() - started);
-  const hasUnavailable = html.includes('Staff sign-in is unavailable.');
+  const signIn = await fetchBounded(`${frontend}/staff/sign-in`, 15_000, 'text/html');
+  const hasUnavailable = signIn.text.includes('Staff sign-in is unavailable.');
   const memberships = await fetchJson(`${frontend}/api/orderly/live/staff/memberships`, args.gatewayTimeoutMs);
-  const membershipDenied = memberships.status === 503 && memberships.json?.error?.code === 'storage_unavailable';
-  const problems = [];
+  const denial = evaluateStaffMembershipDenial(memberships.status, memberships.json);
+  const problems = [...denial.problems];
+  if (signIn.error) problems.push(`staff sign-in request failed: ${signIn.error}`);
   if (signIn.status !== 200) problems.push(`staff sign-in expected 200, got ${signIn.status}`);
   if (!hasUnavailable) problems.push('staff sign-in page missing unavailable message');
-  if (!membershipDenied) problems.push(`anonymous memberships expected 503 storage_unavailable, got ${memberships.status} ${JSON.stringify(memberships.json?.error?.code)}`);
-  const leaked = JSON.stringify(memberships.json ?? {}).match(/restaurant_id|clerk_user_id|role|memberships/i);
-  if (leaked && memberships.json?.error?.code !== 'storage_unavailable') problems.push('membership response may leak data');
+  if (memberships.error) problems.push(`anonymous memberships request failed: ${memberships.error}`);
+  const cacheControl = memberships.headers['cache-control'] ?? '';
+  if (!cacheControl.toLowerCase().includes('no-store')) {
+    problems.push(`anonymous memberships missing cache-control no-store (got ${JSON.stringify(cacheControl)})`);
+  }
   return result('staff-fail-closed', problems.length === 0 ? 'PASS' : 'FAIL', {
-    signIn: { status: signIn.status, elapsedMs: signInElapsedMs, hasUnavailable },
+    signIn: { status: signIn.status, elapsedMs: signIn.elapsedMs, hasUnavailable, error: signIn.error },
     memberships: { status: memberships.status, elapsedMs: memberships.elapsedMs, error: memberships.json?.error ?? null, headers: memberships.headers },
     problems,
   });
@@ -255,14 +472,19 @@ async function runStaffChecks(args) {
 
 async function runHealthChecks(args) {
   const backend = args.backendUrl.replace(/\/$/, '');
-  const live = await fetchJson(`${backend}/health/live`, 15000);
-  const ready = await fetchJson(`${backend}/health/ready`, 15000);
+  const live = await fetchJson(`${backend}/health/live`, 15_000);
+  const ready = await fetchJson(`${backend}/health/ready`, 15_000);
   const problems = [];
+  if (live.error) problems.push(`live request failed: ${live.error}`);
   if (live.status !== 200) problems.push(`live expected 200, got ${live.status}`);
-  if (args.expectedBackendSha && live.json?.source_sha !== args.expectedBackendSha) problems.push(`live source_sha ${live.json?.source_sha} != expected ${args.expectedBackendSha}`);
-  // readiness may be 503 due to known migration blocker; record as observed, not auto-fail unless unexpected
+  const backendShaVerified = args.expectedBackendSha ? live.json?.source_sha === args.expectedBackendSha : null;
+  if (args.expectedBackendSha && !backendShaVerified) {
+    problems.push(`live source_sha ${live.json?.source_sha} != expected ${args.expectedBackendSha}`);
+  }
   return result('health', problems.length === 0 ? 'PASS' : 'FAIL', {
-    live, ready,
+    live,
+    ready,
+    backendShaVerified,
     note: ready.status === 503 ? 'readiness 503 is currently a known separate blocker (#99) unless migrations were applied' : 'readiness returned non-503',
     problems,
   });
@@ -270,17 +492,24 @@ async function runHealthChecks(args) {
 
 export async function run(args) {
   const report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tool: 'rs08-hosted-verification',
     startedAt: new Date().toISOString(),
     args: {
-      frontendUrl: args.frontendUrl, backendUrl: args.backendUrl,
+      frontendUrl: args.frontendUrl,
+      backendUrl: args.backendUrl,
       expectedFrontendSha: args.expectedFrontendSha ?? null,
       expectedBackendSha: args.expectedBackendSha ?? null,
       environment: args.environment ?? null,
       idleMinutes: args.idleMinutes,
       checks: args.checks,
       dryRun: !!args.dryRun,
+    },
+    deploymentRevisionNotes: {
+      frontendShaVerifiedByRunner: false,
+      note: args.expectedFrontendSha
+        ? 'Confirm Vercel deployment revision from deployment metadata; response headers do not carry git SHA.'
+        : 'No --expected-frontend-sha provided.',
     },
     results: [],
   };
@@ -342,7 +571,7 @@ function usage() {
   return `Usage: node scripts/rs08-hosted-verification.mjs [options]
   --frontend-url <url>                 default ${DEFAULTS.frontendUrl}
   --backend-url <url>                  default ${DEFAULTS.backendUrl}
-  --expected-frontend-sha <sha>        optional deployment SHA assertion
+  --expected-frontend-sha <sha>        recorded for deployment metadata reconciliation
   --expected-backend-sha <sha>         optional /health/live source_sha assertion
   --environment <name>                 label for evidence
   --idle-minutes <n>                   default ${DEFAULTS.idleMinutes}
@@ -379,6 +608,6 @@ async function main() {
   process.exitCode = failed ? 1 : blocked ? 2 : 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   main().catch(err => { console.error(err); process.exit(1); });
 }

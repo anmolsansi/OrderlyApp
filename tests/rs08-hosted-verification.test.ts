@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  CANONICAL_RESTAURANT_NAMES,
+  evaluateBrowserCatalogRequests,
   evaluateCatalogPayload,
+  evaluateStaffMembershipDenial,
   parseArgs,
   run,
   sanitizeHeaders,
@@ -46,6 +49,18 @@ describe('rs08 hosted verification runner', () => {
     expect(v.problems.join(' ')).toMatch(/explicitly 0/);
   });
 
+  it('rejects unsupported evidenceKind values and reversed windows', () => {
+    const v = validateIngressEvidence({
+      ...validEvidence,
+      evidenceKind: 'guesswork',
+      windowStart: '2026-12-27T10:20:00Z',
+      windowEnd: '2026-12-27T10:00:00Z',
+    }, { now: Date.parse('2026-12-27T10:02:00Z'), idleMinutes: 20 });
+    expect(v.ok).toBe(false);
+    expect(v.problems.join(' ')).toMatch(/evidenceKind/);
+    expect(v.problems.join(' ')).toMatch(/after windowStart/);
+  });
+
   it('blocks stale or incomplete ingress evidence', () => {
     const v = validateIngressEvidence({
       ...validEvidence,
@@ -66,7 +81,7 @@ describe('rs08 hosted verification runner', () => {
     expect(v.problems).toEqual([]);
   });
 
-  it('requires an independent idle window after the gateway cold probe', () => {
+  it('requires an independent idle window after the gateway cold probe and rejects future end timestamps', () => {
     const probeAt = '2026-12-27T10:00:10Z';
     const bad = validateColdWindowSeparation(validEvidence, probeAt, { now: Date.parse('2026-12-27T10:02:00Z'), idleMinutes: 20 });
     expect(bad.ok).toBe(false);
@@ -79,6 +94,11 @@ describe('rs08 hosted verification runner', () => {
     };
     const good = validateColdWindowSeparation(second, probeAt, { now: Date.parse('2026-12-27T10:26:00Z'), idleMinutes: 20 });
     expect(good.ok).toBe(true);
+
+    const future = validateColdWindowSeparation(second, probeAt, { now: Date.parse('2026-12-27T10:05:00Z'), idleMinutes: 20 });
+    expect(future.ok).toBe(false);
+    expect(future.problems.join(' ')).toMatch(/in the future/);
+
     expect(validateColdWindowSeparation(second, null).ok).toBe(false);
   });
 
@@ -92,10 +112,42 @@ describe('rs08 hosted verification runner', () => {
     expect(sanitizeHeaders(headers)).toEqual({ 'x-request-id': 'req-1', 'content-type': 'application/json' });
   });
 
-  it('validates expected 12-restaurant catalog payload', () => {
-    const body = Array.from({ length: 12 }, (_, i) => ({ id: `r-${i}`, name: i === 0 ? 'Brooklyn Basil Works' : i === 1 ? 'Vegan Vinyl Pizza' : `R${i}` }));
+  it('validates all 12 canonical restaurant names and unique ids', () => {
+    const body = CANONICAL_RESTAURANT_NAMES.map((name, i) => ({ id: `r-${i}`, name }));
     expect(evaluateCatalogPayload(body)).toMatchObject({ ok: true, count: 12 });
+
+    const wrongName = [...body.slice(0, 11), { id: 'r-11', name: 'Wrong Bistro' }];
+    expect(evaluateCatalogPayload(wrongName).ok).toBe(false);
+
+    const dupId = [...body.slice(0, 11), { id: 'r-0', name: CANONICAL_RESTAURANT_NAMES[11] }];
+    expect(evaluateCatalogPayload(dupId).problems.join(' ')).toMatch(/duplicate/);
+
     expect(evaluateCatalogPayload([{ id: 'x' }]).ok).toBe(false);
+  });
+
+  it('enforces strict anonymous staff membership denial envelope even with storage_unavailable', () => {
+    expect(evaluateStaffMembershipDenial(503, {
+      error: { code: 'storage_unavailable', message: 'Try later', request_id: 'abc', fields: [] },
+    }).ok).toBe(true);
+
+    expect(evaluateStaffMembershipDenial(503, {
+      error: { code: 'storage_unavailable', message: 'Try later', request_id: 'abc', fields: ['restaurant_id'] },
+      memberships: [],
+    }).ok).toBe(false);
+
+    expect(evaluateStaffMembershipDenial(503, {
+      error: { code: 'storage_unavailable', message: 'clerk_user_id leak', request_id: 'abc', fields: [] },
+    }).ok).toBe(false);
+
+    expect(evaluateStaffMembershipDenial(200, { memberships: [] }).ok).toBe(false);
+  });
+
+  it('evaluates browser catalog requests allowing at most one bounded transient retry', () => {
+    expect(evaluateBrowserCatalogRequests([{ status: 200 }])).toEqual({ ok: true, retryObserved: false, problems: [] });
+    expect(evaluateBrowserCatalogRequests([{ status: 502 }, { status: 200 }])).toEqual({ ok: true, retryObserved: true, problems: [] });
+    expect(evaluateBrowserCatalogRequests([{ status: 200 }, { status: 200 }]).ok).toBe(false);
+    expect(evaluateBrowserCatalogRequests([{ status: 502 }, { status: 502 }, { status: 200 }]).ok).toBe(false);
+    expect(evaluateBrowserCatalogRequests([]).ok).toBe(false);
   });
 
   it('never issues cold probes without valid ingress evidence', async () => {
@@ -143,8 +195,12 @@ describe('rs08 hosted verification runner', () => {
     });
   });
 
-  it('emits NOT_EXECUTED for every check on dry-run', async () => {
-    const report = await run(parseArgs(['node', 'script', '--dry-run', '--run', 'cold-gateway,warm']));
+  it('emits NOT_EXECUTED for every check on dry-run and marks frontend SHA verification explicit', async () => {
+    const report = await run(parseArgs([
+      'node', 'script', '--dry-run', '--expected-frontend-sha', 'abc123', '--run', 'cold-gateway,warm',
+    ]));
     expect(report.results.map(r => r.status)).toEqual(['NOT_EXECUTED', 'NOT_EXECUTED']);
+    expect(report.deploymentRevisionNotes.frontendShaVerifiedByRunner).toBe(false);
+    expect(report.deploymentRevisionNotes.note).toMatch(/deployment metadata/);
   });
 });

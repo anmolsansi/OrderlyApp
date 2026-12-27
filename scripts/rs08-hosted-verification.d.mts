@@ -48,10 +48,15 @@ export interface VerificationReport {
   startedAt: string;
   finishedAt: string;
   args: Record<string, unknown>;
+  deploymentRevisionNotes: {
+    frontendShaVerifiedByRunner: boolean;
+    note: string;
+  };
   results: VerificationResult[];
   summary?: Record<string, number>;
 }
 
+export const CANONICAL_RESTAURANT_NAMES: string[];
 export function parseArgs(argv: string[]): VerificationArgs;
 export function validateIngressEvidence(
   evidence: IngressEvidence | undefined,
@@ -69,5 +74,9 @@ export function evaluateCatalogPayload(body: unknown): {
   count: number;
   names: Array<string | undefined>;
 };
+export function evaluateStaffMembershipDenial(status: number, body: unknown): ValidationResult;
+export function evaluateBrowserCatalogRequests(
+  catalogRequests: Array<{ status: number | null; failure?: string | null }>,
+): { ok: boolean; retryObserved: boolean; problems: string[] };
 export function result(name: string, status: VerificationResult['status'], details?: Record<string, unknown>): VerificationResult;
 export function run(args: VerificationArgs): Promise<VerificationReport>;
