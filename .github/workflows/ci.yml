@@ -559,23 +559,14 @@ jobs:
             echo '::error::ORDERLY_CLEANUP_DATABASE_URL secret is not configured.'
             exit 1
           fi
-          mkdir -p artifacts
           set +e
-          python backend/scripts/migration_preflight.py --out artifacts/migration-preflight.json > artifacts/migration-preflight.stdout.json
+          summary=$(python backend/scripts/migration_preflight.py --summary-only)
           code=$?
           set -e
-          echo "## Read-only hosted migration preflight" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Exit code: ${code} (0 = ready, 2 = ledger incomplete/drifted)" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Read-only hosted migration preflight (summary only)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Exit code: ${code} (0 = ready, 2 = ledger incomplete/drifted, 3 = schema drift)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Source SHA: ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
-          cat artifacts/migration-preflight.stdout.json >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$code" -ne 0 && "$code" -ne 2 ]]; then
+          printf '```json\n%s\n```\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$code" -ne 0 && "$code" -ne 2 && "$code" -ne 3 ]]; then
             exit "$code"
           fi
-      - name: Upload sanitized preflight evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rs08-readonly-migration-preflight-${{ github.run_id }}
-          path: artifacts/migration-preflight.*
-          if-no-files-found: ignore
-          retention-days: 14

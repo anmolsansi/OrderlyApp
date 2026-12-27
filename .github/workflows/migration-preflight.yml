@@ -1,9 +1,11 @@
 name: Read-only hosted migration preflight
 
 # Manual diagnostic for #99 / OPE-359. Read-only only: the PostgreSQL session
-# enforces default_transaction_read_only=on and statement_timeout=10000, and the
-# script emits sanitized metadata/checksums/counts without DSN or personal data.
-# It never applies migrations, changes grants, or modifies hosted data.
+# enforces default_transaction_read_only=on and statement_timeout=10000.
+# Because this repository is public, CI runs with --summary-only and uploads no
+# database metadata artifacts; exact DB identity, patch versions, role flags,
+# host hashes, timestamps, and row counts stay strictly local on an authorized
+# operator workstation via `migration_preflight.py --out /private/...` (0600).
 on:
   workflow_dispatch:
 
@@ -26,7 +28,7 @@ jobs:
           python-version: '3.12'
       - name: Install backend runtime
         run: python -m pip install -e ./backend
-      - name: Run read-only migration ledger preflight
+      - name: Run read-only migration ledger preflight (summary only)
         env:
           DATABASE_URL: ${{ secrets.ORDERLY_CLEANUP_DATABASE_URL }}
           PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=10000'
@@ -36,23 +38,14 @@ jobs:
             echo '::error::ORDERLY_CLEANUP_DATABASE_URL secret is not configured.'
             exit 1
           fi
-          mkdir -p artifacts
           set +e
-          python backend/scripts/migration_preflight.py --out artifacts/migration-preflight.json > artifacts/migration-preflight.stdout.json
+          summary=$(python backend/scripts/migration_preflight.py --summary-only)
           code=$?
           set -e
-          echo "## Read-only hosted migration preflight" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Exit code: ${code} (0 = ready, 2 = ledger incomplete/drifted)" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Read-only hosted migration preflight (summary only)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Exit code: ${code} (0 = ready, 2 = ledger incomplete/drifted, 3 = schema drift)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Source SHA: ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
-          cat artifacts/migration-preflight.stdout.json >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$code" -ne 0 && "$code" -ne 2 ]]; then
+          printf '```json\n%s\n```\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$code" -ne 0 && "$code" -ne 2 && "$code" -ne 3 ]]; then
             exit "$code"
           fi
-      - name: Upload sanitized preflight evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rs08-readonly-migration-preflight-${{ github.run_id }}
-          path: artifacts/migration-preflight.*
-          if-no-files-found: ignore
-          retention-days: 14
