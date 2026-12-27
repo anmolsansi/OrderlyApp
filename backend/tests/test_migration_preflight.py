@@ -17,6 +17,7 @@ compare_ledger = _preflight.compare_ledger
 compare_schema_snapshots = _preflight.compare_schema_snapshots
 expected_migrations = _preflight.expected_migrations
 host_fingerprint = _preflight.host_fingerprint
+normalized_endpoint_fingerprint = _preflight.normalized_endpoint_fingerprint
 ledger_query_for_columns = _preflight.ledger_query_for_columns
 public_summary = _preflight.public_summary
 
@@ -81,16 +82,29 @@ def test_compare_schema_snapshots_allows_legacy_checksum_col_and_catches_drift()
 
 
 def test_host_fingerprint_and_public_summary_redact_sensitive_metadata():
-    fp = host_fingerprint("postgresql://secret_user:secret_pass@ep-example.us-east-1.aws.neon.tech:5432/neondb")
+    direct = "postgresql://secret_user:secret_pass@ep-example.us-east-1.aws.neon.tech:5432/neondb"
+    pooled = "postgresql://other:pass@ep-example-pooler.us-east-1.aws.neon.tech/neondb"
+    other_ep = "postgresql://other:pass@ep-different.us-east-1.aws.neon.tech/neondb"
+    fp = host_fingerprint(direct)
     assert fp is not None and len(fp) == 16
     assert "secret" not in fp and "neon" not in fp
     assert fp == host_fingerprint("postgresql://other:pass@ep-example.us-east-1.aws.neon.tech/otherdb")
+    assert fp != host_fingerprint(pooled)
+    assert normalized_endpoint_fingerprint(direct) == normalized_endpoint_fingerprint(pooled)
+    assert normalized_endpoint_fingerprint(direct) != normalized_endpoint_fingerprint(other_ep)
 
     summary = public_summary({
         "schema_version": 2,
         "read_only_enforced": True,
         "schema_migrations_columns": ["version", "applied_at"],
-        "identity": {"database": "neondb", "role": "neondb_owner", "can_create_db": True, "server_version": "17.12", "host_sha256_prefix": fp},
+        "identity": {
+            "database": "neondb",
+            "role": "neondb_owner",
+            "can_create_db": True,
+            "server_version": "17.12",
+            "host_sha256_prefix": fp,
+            "normalized_endpoint_sha256_prefix": normalized_endpoint_fingerprint(direct),
+        },
         "table_counts": {"restaurants": 12},
         "applied_at": {"001_initial.sql": "2026-05-05T06:44:20Z"},
         "comparison": {"missing": ["007_live_restaurants.sql"], "extra": [], "null_checksum": ["001_initial.sql"], "drift": [], "ready": False},
