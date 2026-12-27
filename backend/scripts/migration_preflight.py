@@ -55,6 +55,29 @@ def host_fingerprint(url: str) -> str | None:
     return hashlib.sha256(target.encode("utf-8")).hexdigest()[:16]
 
 
+def normalized_endpoint_fingerprint(url: str) -> str | None:
+    """Return a SHA-256 prefix normalizing Neon pooled vs direct endpoints.
+
+    Neon pooled hosts append ``-pooler`` to the first DNS label of ``*.neon.tech``
+    (e.g. ``ep-abc-pooler.region.aws.neon.tech`` vs ``ep-abc.region.aws.neon.tech``).
+    Stripping that suffix lets operators privately compare pooled and direct DSNs
+    without printing hostnames, endpoint IDs, or credentials.
+    """
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return None
+    if not parsed.hostname:
+        return None
+    host = parsed.hostname.lower()
+    if host.endswith(".neon.tech"):
+        first, rest = host.split(".", 1)
+        if first.endswith("-pooler"):
+            host = f"{first[:-7]}.{rest}"
+    target = f"{host}:{parsed.port or 5432}"
+    return hashlib.sha256(target.encode("utf-8")).hexdigest()[:16]
+
+
 def compare_ledger(
     expected: dict[str, str], applied: dict[str, str | None]
 ) -> dict[str, Any]:
@@ -354,6 +377,7 @@ def collect_readonly_snapshot(url: str, expected: dict[str, str]) -> dict[str, A
                 ).fetchone()
             )
             identity["host_sha256_prefix"] = host_fingerprint(url)
+            identity["normalized_endpoint_sha256_prefix"] = normalized_endpoint_fingerprint(url)
             identity["role_memberships"] = [
                 row["role_name"]
                 for row in conn.execute(
