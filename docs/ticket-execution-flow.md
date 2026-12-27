@@ -639,7 +639,7 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 <a id="run-rs-08"></a>
 #### Step 15 — RS-08: Provide staff sign-in and active restaurant selection
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-08.md). **Status (`2026-12-27`):** PR `#102` merged on `main@d17da7a79b79cc317aa53519d22be25d255f48e0`; CI `52175287157` / `52175337857` `7/7` green. Under the owner-approved **3-scope amendment** ([guest-catalog-cold-start-verification.md §8](qa/guest-catalog-cold-start-verification.md#8-owner-approved-scoped-acceptance-contract-amendment-2026-12-27-d2)), Scope A technical checks pass (including independent Clerk dev `0`-user verification and local PG16.13 rehearsal); `RS-08.05` stays unchecked pending owner's final D3 residual + `CON-08` handoff confirmation. Scope B hosted cold-start verification (`#98`) and hosted DB readiness (`#99`) remain **OPEN/BLOCKED**; Scope C commercial readiness remains **NOT READY**; independent security acceptance/freeze remain deferred (not waived) until after `RS-12`. Do not start `RS-10` until the scoped `CON-08` handoff is explicitly recorded.
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-08.md). **Status (`2026-12-27`):** **Synthetic development acceptance (Scope A) COMPLETE; `CON-08` scoped handoff APPROVED AND RECORDED at `main@7e694c32ac5f8994786ef259cfa46f2005f66f0e`** (PR `#102` `d17da7a`, PR `#103` `7e694c3`, integrated CI `52177553741`). Owner D3 residual acknowledgment recorded (`0` Clerk dev users verified independently; prior-host PR `#96` DB/role teardown and hosted Neon grant snapshots retained as unverified low-risk residuals under `#99` Gate A). **Scope B hosted operational acceptance (`#98`) and hosted DB readiness (`#99`) remain OPEN; Scope C commercial production readiness remains NOT APPROVED; Cycle 02 independent security acceptance & formal freeze remain deferred (not waived) until after `RS-12`. Isolated `RS-10` development is ELIGIBLE.**
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-07
 
@@ -647,9 +647,9 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 - [x] **RS-08.02** — Keep Clerk provider confined to staff subtree so guest ordering does not depend on identity provider availability.
 - [x] **RS-08.03** — Load memberships after sign-in; show denied/empty state with owner-contact guidance; discard staff data on sign-out or restaurant change.
 - [x] **RS-08.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
-- [ ] **RS-08.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
+- [x] **RS-08.05** — *(Scope A — synthetic development acceptance COMPLETE at `7e694c32ac5f8994786ef259cfa46f2005f66f0e`)* All 19 Scope A criteria verified under the approved 3-scope amendment ([guest-catalog-cold-start-verification.md §8](qa/guest-catalog-cold-start-verification.md#8-owner-approved-scoped-acceptance-contract-amendment-2026-12-27-d2)), D3 owner residual acknowledgment and D4 `CON-08` scoped handoff recorded. **Scope B hosted cold-start checks (`#98`) and hosted DB readiness (`#99`) remain OPEN and are NOT checked off by this synthetic closeout.**
 
-**Then:** proceed to [RS-10](#run-rs-10) when ready, or choose another dependency-ready task while blocked.
+**Then:** proceed to [RS-10](#run-rs-10) using the [RS-10 handoff package](qa/rs10-handoff-package.md) (isolated synthetic development only).
 
 <a id="run-rs-10"></a>
 #### Step 16 — RS-10: Publish owner menu edits and staff availability edits

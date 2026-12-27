@@ -50,9 +50,9 @@ Authoritative 3-scope contract amendment: [guest-catalog-cold-start-verification
 | 14 | Request coalescing verified | `tests/api.test.ts`: ref-counted `inFlightCatalogReads`, abort only on last subscriber | **PASS** |
 | 15 | Relevant API contracts verified | `tests/contract-fixtures.test.ts` (`2/2`), `tests/restaurant-service-contracts.test.ts` (`9/9`), `test_live_contracts.py` | **PASS** |
 | 16 | DB migrations verified in isolated env | CI `52175287157` backup/restore + 10 checksums; local PG16.13 legacy `001`–`006` rehearsal (`178.4 ms`/`161.3 ms`, rollback, drift exit `3`, `sim_owner` rejected, `sim_runtime` `7/7` `42501` denials) | **PASS** |
-| 17 | Containment & teardown evidence established | See §5 below: Clerk dev `0` users & current workstation/rehearsal **independently verified**; prior-host PR #96 DB/role & hosted grant snapshot **not independently verified** | **PARTIAL — residual noted (§5)** |
-| 18 | Required docs & governance records updated | Amendment docs + tracking records reconciled on this branch (PR open for owner confirmation) | **PASS (pending PR merge)** |
-| 19 | Exact accepted source revision identified | Code baseline `main@d17da7a79b79cc317aa53519d22be25d255f48e0` (plus this docs/preflight-normalization PR head) | **PASS** |
+| 17 | Containment & teardown evidence established | Owner D3 residual acknowledgment recorded (`2026-12-27`, §5): Clerk dev `0` users & workstation/rehearsal **independently verified**; separate-host PR `#96` DB/roles & Neon grant snapshots tracked as unverified low-risk residuals under `#99` Gate A | **PASS (with recorded residuals)** |
+| 18 | Required docs & governance records updated | PR `#103` merged (`7e694c3`); final closeout evidence, `RS-08.05`, and `RS-10` handoff package reconciled | **PASS** |
+| 19 | Exact accepted source revision identified | Integrated `main@7e694c32ac5f8994786ef259cfa46f2005f66f0e` (integrated CI `52177553741`) | **PASS** |
 
 ## 4. Verification runner v2 (hardened `2026-12-27`)
 
@@ -86,17 +86,17 @@ node scripts/rs08-hosted-verification.mjs --environment public-hosted --expected
 | Historical hosted Neon DB contents unmodified | **Requires provider access** | `52167467918` saw `restaurants=12`, `menu_items=48`, `guest_*=0`, `live_*` absent, consistent with unmodified data — **but** queried `ORDERLY_CLEANUP_DATABASE_URL`, not Render's independently verified `DATABASE_URL`. |
 | Historical hosted Neon grant snapshots | **Requires provider access** | No Neon admin/read-only role-grant snapshot available here; no grants touched by any commit/run in this session. Residual risk: Low (scoped to `#99` Phase A). Action: capture grants during `#99` Gate A private DSN verification. |
 
-**Exact D3 residual acknowledgment (owner confirms only verified + residual-accepted facts, NOT unverified history as fact):**
-*"I accept the December 27 independent containment verifications (zero temporary Clerk dev users, zero leftover listeners/certs/dumps on this workstation, current rehearsal torn down, `.env.local` preserved) and PR #96's historical teardown record, acknowledging as low-risk residuals — pending `#99` Gate A provider inspection — that any separate PR #96 host DB/roles and hosted Neon grant snapshots were not retroactively re-queried."*
+**Recorded owner D3 residual acknowledgment (`2026-12-27` — APPROVED):**
+Owner acknowledged and accepted the documented December 27 independent verifications (`0` users / `0` matching temp RS-08 Clerk dev identities, zero leftover listeners/certs/dumps on the inspected workstation, current rehearsal torn down, `.env.local` preserved) and PR `#96`'s historical records — explicitly recording that separate-host PR `#96` DB/role teardown and historical hosted Neon grant snapshots were **not** independently reverified, accepted as low-risk residuals solely for isolated synthetic development (not a production security waiver; tracked under `#99` Gate A).
 
-## 6. D4 — Final exact-version `CON-08` synthetic handoff package (ready for owner confirmation)
+## 6. D4 — Final exact-version `CON-08` synthetic handoff (`APPROVED AND RECORDED`, `2026-12-27`)
 
 - **Accepted scope (Scope A only):** isolated `RS-10` development using synthetic data, disposable local/CI PostgreSQL, authorized development authentication, and `live-v1` contracts.
-- **Exact integrated code revision:** `main@d17da7a79b79cc317aa53519d22be25d255f48e0` (PR `#102` merged; runtime identical to `5cb511db2889e26a0f0f19f93873d204b2226635`), CI `52175287157` / `52175337857` green `7/7` (post-merge `main` CI `52176435071` linked in PR).
-- **Unresolved mandatory future requirements (NOT waived):** Scope B hosted cold-start verification (`#98`), hosted DB readiness & role separation (`#99`/`OPE-359`), Cycle 02 independent security acceptance and formal `CON-08` contract freeze (deferred to post-`RS-12` checkpoint under PR `#95`), and Scope C commercial production readiness.
-- **Exact final owner confirmation statement:**
-  *"I confirm the D3 residual acknowledgment above and approve the scoped synthetic `CON-08` handoff from RS-08 to isolated RS-10 development at exact integrated revision `d17da7a79b79cc317aa53519d22be25d255f48e0` (and this governance amendment PR), with Scope B hosted cold-start verification (`#98`), hosted DB readiness (`#99`), Cycle 02 independent security acceptance, and formal contract freeze remaining mandatory and unwaived."*
-- **`RS-10` eligibility:** remains **NOT ELIGIBLE** until the statement above is explicitly recorded and `RS-08.05` is checked off.
+- **Exact accepted integrated revision:** **`main@7e694c32ac5f8994786ef259cfa46f2005f66f0e`** (PR `#102` `d17da7a`, PR `#103` `7e694c3`; integrated CI `52177553741`).
+- **Owner approval recorded:** `2026-12-27` conditional approval satisfied by PR `#103` merge, integrated CI pass, `19/19` Scope A matrix pass, and D3 residual acknowledgment above.
+- **Unresolved mandatory future requirements (NOT waived):** Scope B hosted cold-start verification (`#98`), hosted DB readiness & role separation (`#99`/`OPE-359`), Cycle 02 independent security acceptance & formal `CON-08` contract freeze (deferred to post-`RS-12` checkpoint under PR `#95`), privacy/retention, pilot readiness, and Scope C commercial production readiness.
+- **`RS-08.05`:** **CHECKED (`[x]`)** strictly within Scope A synthetic acceptance.
+- **`RS-10` eligibility:** **ELIGIBLE** for isolated synthetic development (see [rs10-handoff-package.md](rs10-handoff-package.md)). `RS-10` implementation has **not** started in this closeout task.
 
 ## 7. D5 — Hosted database preparation summary (`#99` / `OPE-359`, separate; NOT authorized for execution)
 
