@@ -1,14 +1,15 @@
 # RS-10 Execution Report, W7-C/D ADR & Downstream Handoff Package (`2026-12-29`)
 
-**Status:** **Implemented and locally verified on `feature/rs10-live-menu-management` (PR pending review & merge).** Not yet merged to `main`, `CON-10` **NOT FROZEN** (post-`RS-12` Cycle 02 independent security acceptance and formal contract freeze remain deferred, not waived).
+**Status:** **Synthetic development acceptance COMPLETE; scoped `CON-10` handoff APPROVED AND RECORDED at `main@f40677e3602cd1840e59748544677d7e34d327c7`.** `CON-10` is **NOT FROZEN** (post-`RS-12` Cycle 02 independent security acceptance and formal contract freeze remain deferred, not waived).
 
-## 1. Git Baseline & Synchronization Record
+## 1. Git Baseline, Merge & Integrated CI Record
 
 - **Repository:** `https://github.com/anmolsansi/OrderlyApp`
-- **PR `#104` status:** Merged (`2026-12-29T07:24:13Z`) at `03cf50012960873749ee443d1f976590dd7a22f9`.
-- **RS-08 accepted implementation revision:** `7e694c32ac5f8994786ef259cfa46f2005f66f0e` (`7e694c3..03cf500` contains only PR `#104`'s 6 docs files).
-- **Authoritative `main` baseline CI:** Run `52472459739` — `success` (`Backend and recovery`, `Dependency security`, `Web quality`, `Chromium runtime`, `Local fixture preview E2E`, `API product E2E`, `Release candidate evidence` all `success`; `Read-only hosted migration preflight` `skipped`).
-- **RS-10 branch / base SHA:** `feature/rs10-live-menu-management` branched from `03cf50012960873749ee443d1f976590dd7a22f9`.
+- **PR `#104` (RS-08 closeout docs):** Merged (`2026-12-29T07:24:13Z`) at `03cf50012960873749ee443d1f976590dd7a22f9` (baseline CI `52472459739` `7/7` green).
+- **RS-10 branch / PR `#105`:** `feature/rs10-live-menu-management` (head `d66118a1fbf3a37caa2cbf439ba9a3043eb1dc39`, 4 commits: `57adb36`, `cea54ae`, `f4eb00e`, `d66118a`) merged via merge commit into **`main@f40677e3602cd1840e59748544677d7e34d327c7`**.
+- **PR `#105` CI:** [Stabilization CI `52474057954`](https://github.com/anmolsansi/OrderlyApp/actions/runs/52474057954) — **7/7 `success`** (`postgres:16-alpine`, `redis:7-alpine`, `496 passed, 1 warning in 26.97s`, `435 passed` Vitest, `2 passed` contracts, `2 passed` local demo E2E, `63 passed` API product E2E, `npm audit` pass at high threshold / `pip-audit` `No known vulnerabilities found`, backup/restore of 11 checksums).
+- **Integrated `main` CI (`f40677e3602cd1840e59748544677d7e34d327c7`):** [Stabilization CI `52475418914`](https://github.com/anmolsansi/OrderlyApp/actions/runs/52475418914) — **7/7 `success`** (`postgres:16-alpine`, `redis:7-alpine`, `496 passed, 1 warning in 41.22s`, `435 passed` Vitest, `2 passed` contracts, `Compiled successfully in 4.5s`, `0 errors, 19 warnings` ESLint, `2 passed` local demo E2E, `63 passed` API product E2E; `Read-only hosted migration preflight` `skipped`).
+- **Deployment safety verified:** `backend/Dockerfile` (`CMD sh -c "uvicorn app.main:app ..."`) and `docker-compose.yml` do **not** run `scripts/migrate.py`; `ORDERLY_LIVE_ENABLED` defaults to `"0"` and is absent from `infra/render.yaml`. Note: `infra/render.yaml` declares `preDeployCommand: python scripts/migrate.py` (paid Render web services only); existing Render Free service `srv-d7sobtkm0tmc73dcb65g` does not execute it. Do **not** upgrade to a paid Render plan or apply the blueprint until `#99` Gates A–D are approved.
 - **Preserved untouched local files:** `M next-env.d.ts`, `AGENTS.md`, `docs/code-map.md`, `docs/designs/restaurant-service.md.review.z0WyXQ/`, `docs/qa/st10-main-2026-10-05/`, `docs/qa/stabilization-main-2026-10-05/`, `graphify-out/*`, `test-results/`, `.env.local` (untracked, gitignored).
 
 ## 2. Requirements & Acceptance Register
@@ -19,7 +20,7 @@
 | `RS-10.02` | Atomic `live_restaurants.catalog_version` bump in same transaction; availability route rejects pricing/modifier/extra fields | `backend/app/live_menu.py`, `backend/app/staff_routes.py` | `test_round_trip_*`, `test_max_version_*`, `test_concurrent_*` | PASS (branch) |
 | `RS-10.03` | Every read/write scoped by `restaurant_id` + fresh post-lock membership check; foreign UUID collision returns `404` via `INSERT ... ON CONFLICT (id) DO NOTHING` | `backend/app/live_menu.py` | `test_authorization_tenant_isolation_and_foreign_uuid_collision` | PASS (branch) |
 | `RS-10.04` | Owned + authorized regression/migration/grant tests, docs delta, diff & security review | `backend/tests/test_live_menu.py`, `test_live_settings.py`, `test_migration_preflight.py`, docs | `496/496` backend, `435/435` frontend, `2/2` contracts, backup/restore | PASS (branch) |
-| `RS-10.05` | PR review/merge under governance, record merged SHA & CI, finalize handoff | GitHub PR | Pending PR review/merge | PENDING |
+| `RS-10.05` | PR review/merge under governance, record merged SHA & CI, finalize scoped handoff | PR `#105` -> `main@f40677e3602cd1840e59748544677d7e34d327c7` | CI `52475418914` (`7/7` green) | PASS (scoped synthetic; NOT frozen) |
 | AC-1 | Owner price edit changes next INR paise calculation while stored `live_receipts.snapshot` stays byte-identical | `live_menu.py`, `test_live_menu.py` | `test_price_edit_updates_next_calculation_preserves_receipt_and_mock_catalog` | PASS (branch) |
 | AC-2 | `order_staff` toggles availability (`200`) but cannot edit price/modifiers (`403` full PUT, `422` extra fields) | `live_menu.py`, `staff_routes.py` | `test_round_trip_ordering_noop_and_availability_lifecycle` | PASS (branch) |
 | AC-3 | Malformed modifier min/max/default rejected (`422`); concurrent stale edits return `409 version_conflict ["expected_catalog_version"]` | `live_menu.py`, `test_live_menu.py` | `test_strict_item_and_modifier_validation_*`, `test_concurrent_edits_*` | PASS (branch) |
@@ -71,17 +72,19 @@ No gateway changes were needed: `app/api/orderly/[...path]/route.ts` already all
 
 Existing unimplemented ticket packets were left unedited outside RS-10's write scope.
 
-## 6. Security Review Summary
+## 6. Security Review Summary (Database-Enforced vs API-Enforced)
 
-- **BOLA / tenant isolation:** Every `live_menu_items` query and update includes `restaurant_id = %s`; foreign UUID insert collisions return `404` without lookup/update; parent `live_restaurants` excludes `synthetic = true`.
-- **BFLA / role separation:** `owner` only for full item PUT; `owner`/`order_staff` for GET & availability PUT; `cashier` denied (`403`); unauthorized callers with malformed `item_id` receive `403`/`404` before `422`.
-- **Mass assignment / strict validation:** `extra="forbid"`, `strict=True`, duplicate JSON key rejection, 64 KiB cap, canonical lowercase UUID, `bool`/`float`/`str` rejected on money/version fields, C0/DEL/C1 control chars rejected.
-- **SQL injection:** Static parameterized SQL throughout; fixed column list constant `_ITEM_COLUMNS`.
-- **DB privilege boundary:** Actual-login guard rejects owner/DDL/excess column/table/`PUBLIC`/inherited rights; `menu_items` stays `SELECT`-only; `pricing_profile`, `ordering_enabled`, `synthetic`, `demo_owner_id`, and `live_menu_items.{id,restaurant_id,created_at}` stay immutable.
-- **Stale membership & locking:** Re-checks active membership after waiting on parent `live_restaurants FOR UPDATE`; lock order (`live_restaurants` -> `live_menu_items`) matches `staff_memberships` and `live_settings` to prevent deadlocks.
-- **Error leakage & cache control:** Standard `{error:{code,message,fields,request_id}}` envelope; DB errors map to `503 storage_unavailable`; `Cache-Control: no-store` on all responses.
-- **Known shared-role residual (documented in `#92`):** The runtime role is shared service authority, not per-tenant RLS; application principal + tenant predicates remain mandatory. Compromised runtime remains a distinct threat.
-- **Downstream overflow note (`RS-15`/`RS-17`):** Both base `price_cents` and each option `price_delta_cents` allow `0..2147483647`. Downstream live quote/pricing (`RS-15`/`RS-17`) MUST enforce `<= 2147483647` on summed unit/line/order INR paise totals before persisting or returning DTOs.
+- **Database-enforced restrictions (independent of application code):**
+  - `public.live_menu_items` constraints: `id` PK uniqueness, `restaurant_id` FK `-> live_restaurants(restaurant_id) ON DELETE RESTRICT`, `price_cents INTEGER CHECK (price_cents >= 0)` (`0..2147483647`), non-blank `name` (`1..120`), `description <= 1000`, `image_emoji <= 16`, `jsonb_typeof(modifier_groups) = 'array'`, `REVOKE ALL FROM PUBLIC`.
+  - Actual-login guard (`assert_staff_runtime_role`) & column grants (`configure_staff_runtime.py`): denies `INSERT (created_at, updated_at)`, `UPDATE (id, restaurant_id, created_at)`, table-wide `INSERT/UPDATE/DELETE/TRUNCATE/TRIGGER` on `live_menu_items`, all writes/DDL on mock `menu_items`, `UPDATE` on `live_restaurants.{ordering_enabled, synthetic, pricing_version, pricing_profile, demo_owner_id}`, ownership, `SUPERUSER`/`CREATEDB`/`CREATEROLE`/`BYPASSRLS`, role membership, and `PUBLIC`/inherited excess rights.
+- **Application / API-enforced restrictions (NOT independently enforced by PostgreSQL; runtime uses a shared service login, not per-tenant RLS):**
+  - Clerk JWT verification (`ORDERLY_LIVE_ENABLED`, RS256, issuer, `azp`, `exp`, `nbf`).
+  - Role matrix (`owner` only for full item PUT; `owner`/`order_staff` for GET & availability PUT; `cashier` denied `403`) and active `live_memberships` checks (pre-lock and post-lock after `live_restaurants FOR UPDATE`).
+  - Tenant scoping (`WHERE restaurant_id = %s` and `NOT synthetic`), `404` on foreign UUID collision via `INSERT ... ON CONFLICT (id) DO NOTHING`, and unauthorized malformed `item_id` returning `403`/`404` before `422`.
+  - Constraining `live_restaurants.catalog_version` mutations to `+1` within versioned menu writes (PostgreSQL only enforces `UPDATE (catalog_version)` privilege and `CHECK (catalog_version > 0)`).
+  - Strict modifier group validation (no silent `default_option_id` fill), `price_delta_cents` range `0..2147483647`, C0/DEL/C1 control-char rejection, canonical lowercase UUID format, `extra="forbid"`, duplicate JSON key rejection, 64 KiB body cap, `expected_catalog_version` optimistic concurrency, `READ COMMITTED` requirement, `Cache-Control: no-store` (also forced by `main.py` middleware for all `/v1/live/staff/*` responses including errors).
+- **SQL injection & error leakage:** Static parameterized SQL with fixed column list constant `_ITEM_COLUMNS`; standard `{error:{code,message,fields,request_id}}` envelope; DB errors map to `503 storage_unavailable`.
+- **Downstream monetary overflow requirements (`RS-15` / `RS-17`):** Both base `price_cents` and each option `price_delta_cents` allow `0..2147483647`. `RS-15` and `RS-17` MUST use wide exact integer arithmetic (no float, no 32-bit overflow) and validate bounds (`0..2147483647`) across base prices, modifier deltas, quantities, discounts (including `subtotal_minor * percent_bps // 10000`), taxes/fees, intermediate sums, final totals, and database storage before persisting or serializing.
 
 ## 7. Local Verification Evidence (`2026-12-29`)
 
@@ -95,25 +98,27 @@ Existing unimplemented ticket packets were left unedited outside RS-10's write s
 - **Cleanup:** Disposable PG16 cluster, Redis instance, Unix socket, dump, scratch venv, and `backend/orderlyapp_backend.egg-info` removed immediately by exit trap.
 - **Not run locally:** `npm run build` (avoided overwriting pre-existing dirty `next-env.d.ts`; verified in PR CI). Hosted tests NOT run against production DBs.
 
-## 8. Scoped Handoff Package (`RS-41` & `RS-12` — post-merge)
+## 8. Scoped Handoff Package (`RS-41` & `RS-12` — APPROVED at `f40677e3602cd1840e59748544677d7e34d327c7`)
 
-Once this PR merges to `main` with green CI:
+Scoped synthetic `CON-10` handoff is **APPROVED AND RECORDED** for `main@f40677e3602cd1840e59748544677d7e34d327c7` (**NOT FROZEN** until post-`RS-12` Cycle 02 independent security acceptance):
 
-- **Provided contract:** `CON-10` (scoped synthetic only, **NOT FROZEN** until post-`RS-12` Cycle 02 checkpoint):
+- **Provided contract:** `CON-10`:
   - `GET /v1/live/staff/restaurants/{rid}/menu` -> `200 Menu` (`owner`, `order_staff`)
   - `PUT /v1/live/staff/restaurants/{rid}/menu/{item_id}` -> `201` (create) / `200` (edit/no-op) `Menu` (`owner` only)
   - `PUT /v1/live/staff/restaurants/{rid}/menu/{item_id}/availability` -> `200 Menu` (`owner`, `order_staff`)
   - Strict integer INR paise `0..2147483647`, `expected_catalog_version >= 1`, `409 version_conflict ["expected_catalog_version"]`, canonical lowercase UUID for writes, opaque `id: str` in `Menu` reads.
-- **`RS-41` (`CON-41`, typed live API adapter):** Consumes `CON-01` and `CON-07` (follows `RS-10` in serial Cycle 02 order); map snake_case `Menu`, `MenuItemUpdate`, `AvailabilityUpdate` to camelCase strictly, treat 5xx/network/malformed mutation responses as `uncertain`, never retry automatically or broaden `lib/api.ts`.
-- **`RS-12` (`CON-12`, table links):** Consumes `CON-01`, `CON-09`, `CON-10`; follow the same `live_restaurants` parent lock order (`FOR SHARE` / `FOR UPDATE`) and actual-login guard rules; `live_tables` grants must be reviewed if added to runtime role.
-- **`RS-13` / `RS-15` / `RS-17` / `RS-51` notes:** Read live items strictly from `public.live_menu_items` filtered by `restaurant_id` (never `public.menu_items`), validate summed INR paise totals `<= 2147483647`, and refresh `GET .../menu` on `409 version_conflict`.
+- **`RS-41` (`CON-41`, typed live API adapter — ELIGIBLE for isolated synthetic dev; NOT started):** Consumes `CON-01` and `CON-07` (follows `RS-10` in serial Cycle 02 order); map snake_case `Menu`, `MenuItemUpdate`, `AvailabilityUpdate` to camelCase strictly, treat 5xx/network/malformed mutation responses as `uncertain`, never retry automatically or broaden `lib/api.ts`.
+- **`RS-12` (`CON-12`, table links — NOT STARTED; waits for `RS-41`):** Consumes `CON-01`, `CON-09`, `CON-10` (plus serial Cycle 02 prerequisite `RS-41`); follow the same `live_restaurants` parent lock order (`FOR SHARE` / `FOR UPDATE`) and actual-login guard rules; `live_tables` grants must be reviewed if added to runtime role.
+- **`RS-13` / `RS-15` / `RS-17` / `RS-51` notes:** Read live items strictly from `public.live_menu_items` filtered by `restaurant_id` (never `public.menu_items`), validate wide-integer aggregated INR paise totals `<= 2147483647` (see Section 6), and refresh `GET .../menu` on `409 version_conflict`.
 
 ## 9. Separate Status Summary (Do Not Collapse)
 
-- **RS-10 implementation (branch):** COMPLETE & locally verified (`496/496` backend, `435/435` frontend).
-- **RS-10 integration / PR merge:** PENDING PR review & merge.
-- **RS-41 / RS-12 eligibility:** Pending RS-10 merge & handoff recording.
-- **Hosted guest catalog operational acceptance (`#98` / Scope B):** OPEN (unchanged).
-- **Hosted Neon database readiness (`#99` / `OPE-359`):** OPEN (once RS-10 merges, `#99` will expect `007`–`011` instead of `007`–`010`; production migrations NOT authorized).
-- **Cycle 02 independent security acceptance & formal freeze:** DEFERRED until post-`RS-12` checkpoint (not waived).
-- **Commercial production readiness (Scope C):** NOT APPROVED.
+- **RS-10 implementation:** **COMPLETE** (PR `#105`, head `d66118a1fbf3a37caa2cbf439ba9a3043eb1dc39`, merged at `main@f40677e3602cd1840e59748544677d7e34d327c7`).
+- **RS-10 synthetic development acceptance:** **COMPLETE** (`RS-10.01`–`RS-10.05` PASS; PR CI `52474057954` & integrated `main` CI `52475418914` both `7/7` green; PG16 + Redis 7 verified).
+- **`CON-10` scoped handoff:** **APPROVED AND RECORDED** at `f40677e3602cd1840e59748544677d7e34d327c7` (**NOT FROZEN**).
+- **`RS-41` isolated development:** **ELIGIBLE** (NOT started), subject to its applicable prerequisites.
+- **`RS-12` implementation:** **NOT STARTED** (depends on `RS-41`, `CON-09`, `CON-10`).
+- **Hosted guest catalog operational acceptance (`#98` / Scope B):** **OPEN** (unchanged).
+- **Hosted Neon database readiness (`#99` / `OPE-359`):** **OPEN** (expected pending inventory now `007`–`011`; `011` not yet independently re-verified against hosted Neon; production migrations NOT authorized).
+- **Cycle 02 independent security acceptance & formal freeze:** **DEFERRED** (not waived) until post-`RS-12` checkpoint.
+- **Commercial production readiness (Scope C):** **NOT APPROVED**.
