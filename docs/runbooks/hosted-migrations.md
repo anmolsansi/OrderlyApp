@@ -47,6 +47,7 @@ Verified locally against `backend/migrations/*.sql` and PostgreSQL `schema_migra
 | 8 | `008_live_orders.sql` | `b948cf572fbdbe484224be751e6d2ad785cc60366ea4970df4f27a8fb71c9982` | **Missing** |
 | 9 | `009_staff_memberships.sql` | `b10605736fca64198d0ea09fd3e4ed61804e876c35741bc3f45e34b8a16fdf88` | **Missing** |
 | 10 | `010_staff_audit_truncate.sql` | `7364c3cb3def01e289f62417ff545e022967fe7563dadd97e4500151df4614dd` | **Missing** |
+| 11 | `011_live_menu_items.sql` *(RS-10 branch, pending merge)* | `cd57f30fd2db9b37bac939bb3ecf7654065e63d94fd62bacbe557351b6a21b92` | **Pending RS-10 merge** (not yet on deployed `main@03cf500`; once merged, `#99` will require `007`–`011`) |
 
 `001`–`006` stored checksums are `NULL` because the ledger pre-dates the checksum column, not because drift was detected: `migrate.py` backfills them from the exact reviewed files on the first authorized run and aborts if any non-null checksum differs.
 

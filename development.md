@@ -82,7 +82,7 @@ Each row represents a provisional interval. Either intern can take its next elig
 | Interval | Intern A | Intern B | Release or constraint |
 |---|---|---|---|
 | Intake | RS-08 closeout with operator | RF-02 commercial draft | Separate hosted evidence and document work. Owner records the CON-08 decision. |
-| C2.4 | RS-10 menu, after CON-08 | Available for review | One owner for migration, grants, guard, staff routes and transaction proof. |
+| C2.4 | RS-10 menu, after CON-08 | Implemented on `feature/rs10-live-menu-management` (`2026-12-29`), PR pending review/merge | One owner for additive `011_live_menu_items.sql`, least-privilege grants, guard, staff routes and PG16 transaction proof (`W7-C/D` per `#92` comment `7237873567`). See [RS-10 execution & handoff](docs/qa/rs10-execution-and-handoff.md). Note: `010_staff_audit_truncate.sql` (`RS-06`) and `011_live_menu_items.sql` (`RS-10`) shift unimplemented `RS-16` (`010_live_promotions.sql`), `RS-24` (`011_live_contacts.sql`), and `RS-27` (`012_live_campaigns.sql`) to next contiguous slots when dispatched. |
 | C2.5 | Available for review | RS-41 typed API adapter | Fifth integrated cycle ticket triggers combined engineering diff/contract review. |
 | C2.6 | RS-12 table links | Available for review | Sixth integrated ticket triggers independent review of RS-07, 09, 08, 10, 41 and 12 against the RS-06 baseline. |
 | C2 gate | Address linked findings if assigned | Supply evidence if requested | Independent reviewer records decision on exact integrated SHA. RS-40 waits for PASS. |
