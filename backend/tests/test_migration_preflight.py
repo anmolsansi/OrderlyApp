@@ -24,12 +24,15 @@ public_summary = _preflight.public_summary
 
 def test_expected_inventory_matches_runbook_checksums():
     expected = expected_migrations()
-    assert len(expected) == 10
+    assert len(expected) == 11
     assert expected["001_initial.sql"] == (
         "ba789aee0e188be2264cf54ffd2a5a48c7b53feded6805e6c487c3f74e1eeaa3"
     )
     assert expected["010_staff_audit_truncate.sql"] == (
         "7364c3cb3def01e289f62417ff545e022967fe7563dadd97e4500151df4614dd"
+    )
+    assert expected["011_live_menu_items.sql"] == (
+        "cd57f30fd2db9b37bac939bb3ecf7654065e63d94fd62bacbe557351b6a21b92"
     )
 
 

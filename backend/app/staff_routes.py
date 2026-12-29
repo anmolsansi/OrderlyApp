@@ -16,6 +16,9 @@ from starlette.requests import ClientDisconnect
 from .database import database_url, get_connection
 from .staff_identity import StaffPrincipal, verify_staff_token
 from .staff_db_security import assert_staff_runtime_role
+from .live_menu import (
+    AvailabilityUpdate, Menu, MenuItemUpdate, get_menu, put_item_availability, put_menu_item,
+)
 from .live_settings import Settings, SettingsUpdate, get_settings, put_settings
 from .staff_memberships import (
     Membership, MembershipSummary, MembershipUpdate, get_member, invalid,
@@ -160,3 +163,47 @@ async def update_restaurant_settings(rid: str, request: Request, response: Respo
     settings = await run_in_threadpool(_write_settings, principal, rid, change)
     response.headers["Cache-Control"] = "no-store"
     return settings
+
+
+@router.get("/restaurants/{rid}/menu", response_model=Menu)
+def restaurant_menu(rid: str, response: Response, principal: StaffPrincipal = Depends(staff_principal)):
+    response.headers["Cache-Control"] = "no-store"
+    with staff_connection() as conn:
+        return get_menu(conn, principal, rid)
+
+
+def _write_menu_item(principal: StaffPrincipal, rid: str, item_id: str, change: MenuItemUpdate):
+    with staff_connection() as conn:
+        return put_menu_item(conn, principal, rid, item_id, change)
+
+
+@router.put("/restaurants/{rid}/menu/{item_id}", response_model=Menu,
+            responses={201: {"model": Menu}},
+            openapi_extra={"requestBody": {"required": True, "content": {
+                "application/json": {"schema": MenuItemUpdate.model_json_schema()}
+            }}})
+async def update_restaurant_menu_item(rid: str, item_id: str, request: Request, response: Response,
+                                      principal: StaffPrincipal = Depends(staff_principal)):
+    change = await _read_update(request, MenuItemUpdate)
+    menu, created = await run_in_threadpool(_write_menu_item, principal, rid, item_id, change)
+    response.status_code = 201 if created else 200
+    response.headers["Cache-Control"] = "no-store"
+    return menu
+
+
+def _write_item_availability(principal: StaffPrincipal, rid: str, item_id: str, change: AvailabilityUpdate):
+    with staff_connection() as conn:
+        return put_item_availability(conn, principal, rid, item_id, change)
+
+
+@router.put("/restaurants/{rid}/menu/{item_id}/availability", response_model=Menu,
+            openapi_extra={"requestBody": {"required": True, "content": {
+                "application/json": {"schema": AvailabilityUpdate.model_json_schema()}
+            }}})
+async def update_restaurant_menu_item_availability(rid: str, item_id: str, request: Request,
+                                                   response: Response,
+                                                   principal: StaffPrincipal = Depends(staff_principal)):
+    change = await _read_update(request, AvailabilityUpdate)
+    menu = await run_in_threadpool(_write_item_availability, principal, rid, item_id, change)
+    response.headers["Cache-Control"] = "no-store"
+    return menu

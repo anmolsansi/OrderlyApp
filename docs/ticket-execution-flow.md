@@ -654,15 +654,15 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 <a id="run-rs-10"></a>
 #### Step 16 — RS-10: Publish owner menu edits and staff availability edits
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-10.md). **Status:** Not completed.
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-10.md). **Status (`2026-12-29`):** Implemented and locally verified on `feature/rs10-live-menu-management` (base `03cf50012960873749ee443d1f976590dd7a22f9`, `496/496` backend, `435/435` frontend; see [rs10-execution-and-handoff.md](qa/rs10-execution-and-handoff.md)). **PR pending review & merge; `CON-10` NOT FROZEN.**
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-09
 
-- [ ] **RS-10.01** — Use existing canonical modifier validation and integer amount primitives.
-- [ ] **RS-10.02** — Increment restaurant catalog_version in the same transaction as item changes; availability-only route rejects pricing fields.
-- [ ] **RS-10.03** — Never query/update item by id without restaurant predicate.
-- [ ] **RS-10.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
-- [ ] **RS-10.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
+- [x] **RS-10.01** — Use existing canonical modifier validation and integer amount primitives (strict INR paise `0..2147483647`, no silent `default_option_id` fill).
+- [x] **RS-10.02** — Increment restaurant `catalog_version` in the same transaction as item changes; availability-only route rejects pricing fields.
+- [x] **RS-10.03** — Never query/update item by id without restaurant predicate (foreign UUID collision returns `404` via `INSERT ... ON CONFLICT (id) DO NOTHING`).
+- [x] **RS-10.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
+- [ ] **RS-10.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes. *(Pending PR review & merge.)*
 
 **Then:** proceed to [RS-41](#run-rs-41) when ready, or choose another dependency-ready task while blocked.
 
