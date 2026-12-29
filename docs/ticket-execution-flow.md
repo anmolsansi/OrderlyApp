@@ -654,7 +654,7 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 <a id="run-rs-10"></a>
 #### Step 16 — RS-10: Publish owner menu edits and staff availability edits
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-10.md). **Status (`2026-12-29`):** Implemented and locally verified on `feature/rs10-live-menu-management` (base `03cf50012960873749ee443d1f976590dd7a22f9`, `496/496` backend, `435/435` frontend; see [rs10-execution-and-handoff.md](qa/rs10-execution-and-handoff.md)). **PR pending review & merge; `CON-10` NOT FROZEN.**
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-10.md). **Status (`2026-12-29`):** **Synthetic development acceptance COMPLETE; scoped `CON-10` handoff APPROVED AND RECORDED at `main@f40677e3602cd1840e59748544677d7e34d327c7`** (PR `#105` merged, PR CI `52474057954` & integrated `main` CI `52475418914` both `7/7` green; see [rs10-execution-and-handoff.md](qa/rs10-execution-and-handoff.md)). **`CON-10` NOT FROZEN** (post-`RS-12` independent security acceptance deferred, not waived). **Isolated `RS-41` development is ELIGIBLE (`RS-12` remains NOT STARTED and depends on `RS-41`).**
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-09
 
@@ -662,7 +662,7 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 - [x] **RS-10.02** — Increment restaurant `catalog_version` in the same transaction as item changes; availability-only route rejects pricing fields.
 - [x] **RS-10.03** — Never query/update item by id without restaurant predicate (foreign UUID collision returns `404` via `INSERT ... ON CONFLICT (id) DO NOTHING`).
 - [x] **RS-10.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
-- [ ] **RS-10.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes. *(Pending PR review & merge.)*
+- [x] **RS-10.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes. *(Merged via PR `#105` at `f40677e3602cd1840e59748544677d7e34d327c7`; CI `52475418914` `7/7` green; scoped synthetic `CON-10` handoff recorded; NOT FROZEN; `#98`/`#99`/Scope C remain OPEN / NOT APPROVED.)*
 
 **Then:** proceed to [RS-41](#run-rs-41) when ready, or choose another dependency-ready task while blocked.
 
