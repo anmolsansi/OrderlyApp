@@ -1,6 +1,6 @@
 """Operator-only grants for an already-created, dedicated login role.
 
-Use migration-owner DATABASE_URL. Never run in the API process. Grant the existing mock API baseline as well as current staff rights. CON-09 adds only reviewed settings columns; activation, pricing and scope remain denied.
+Use migration-owner DATABASE_URL. Never run in the API process. Grant the existing mock API baseline as well as current staff rights. CON-09 adds only reviewed settings columns; CON-10 (W7-C/D) adds column-level live_menu_items rights and live_restaurants.catalog_version UPDATE. Activation, pricing_profile, synthetic scope, and mock menu writes remain denied.
 """
 from __future__ import annotations
 
@@ -25,17 +25,17 @@ def grant_staff_runtime(conn, role: str):
             """, (role,)).fetchone()
         if not row or not row["safe"]:
             raise ValueError("dedicated unprivileged login required")
-        # Remove any old table-wide or column-level UPDATE grant before applying
+        # Remove any old table-wide or column-level UPDATE/INSERT grant before applying
         # the exact reviewed allowlist; effective inherited/PUBLIC rights are
         # independently checked by the actual-login guard.
-        for table in ("restaurants", "live_restaurants"):
+        for table in ("restaurants", "live_restaurants", "live_menu_items"):
             columns = conn.execute("""
                 SELECT attname FROM pg_attribute
                 WHERE attrelid = %s::regclass AND attnum > 0 AND NOT attisdropped
                 ORDER BY attnum
                 """, ("public." + table,)).fetchall()
             qualified = sql.Identifier("public", table)
-            conn.execute(sql.SQL("REVOKE UPDATE, INSERT, DELETE, TRUNCATE, TRIGGER ON {} FROM {}").format(qualified, identity))
+            conn.execute(sql.SQL("REVOKE ALL ON {} FROM {}").format(qualified, identity))
             for column in columns:
                 conn.execute(sql.SQL("REVOKE UPDATE ({}), INSERT ({}) ON {} FROM {}").format(
                     sql.Identifier(column["attname"]), sql.Identifier(column["attname"]), qualified, identity))
@@ -45,7 +45,10 @@ def grant_staff_runtime(conn, role: str):
             "GRANT SELECT, INSERT, UPDATE, DELETE ON public.guest_sessions, public.guest_carts TO {}",
             "GRANT SELECT, INSERT ON public.guest_orders, public.order_idempotency TO {}",
             "GRANT UPDATE (name, is_open) ON public.restaurants TO {}",
-            "GRANT SELECT, UPDATE (version, brand_label, hours, updated_at) ON public.live_restaurants TO {}",
+            "GRANT SELECT, UPDATE (version, catalog_version, brand_label, hours, updated_at) ON public.live_restaurants TO {}",
+            "GRANT SELECT ON public.live_menu_items TO {}",
+            "GRANT INSERT (id, restaurant_id, name, description, price_cents, image_emoji, popular, available, modifier_groups) ON public.live_menu_items TO {}",
+            "GRANT UPDATE (name, description, price_cents, image_emoji, popular, available, modifier_groups, updated_at) ON public.live_menu_items TO {}",
             "GRANT SELECT, INSERT, UPDATE ON public.live_memberships TO {}",
             "REVOKE ALL ON public.live_membership_audit FROM {}",
             "GRANT INSERT ON public.live_membership_audit TO {}",
