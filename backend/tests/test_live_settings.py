@@ -200,7 +200,7 @@ def test_settings_grants_exclude_scope_and_regrant_revokes_excess(client, auth, 
     rid = tenants["a"]
     role = conninfo_to_dict(staff_runtime_url)["user"]
     forbidden = [("live_restaurants", "ordering_enabled"), ("live_restaurants", "synthetic"),
-                 ("live_restaurants", "pricing_version"), ("live_restaurants", "catalog_version"),
+                 ("live_restaurants", "pricing_version"), ("live_restaurants", "pricing_profile"),
                  ("live_restaurants", "demo_owner_id"), ("restaurants", "cuisine")]
     with psycopg.connect(staff_runtime_url, row_factory=dict_row) as runtime:
         assert_staff_runtime_role(runtime)
