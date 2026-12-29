@@ -1,10 +1,10 @@
-# Contributing to Follow the README local development instructions for Next.js, FastAPI, PostgreSQL and Redis. Run migrations and fixture seeding explicitly. The `local_demo` mode is a limited frontend preview, not an API checkout substitute.
+# Contributing to OrderlyApp
 
-Thank you for your interest in improving Follow the README local development instructions for Next.js, FastAPI, PostgreSQL and Redis. Run migrations and fixture seeding explicitly. The `local_demo` mode is a limited frontend preview, not an API checkout substitute.. Contributions to code, tests, documentation, accessibility and bug reports are welcome.
+Thank you for your interest in improving OrderlyApp. Contributions to code, tests, documentation, accessibility and bug reports are welcome.
 
 ## Getting started
 
-Run the applicable lint, typecheck, unit, contract, backend and end-to-end checks documented in the README and CI workflows. For ordering changes, verify guest isolation, server pricing, idempotency and receipt integrity.
+Follow the README local development instructions for Next.js, FastAPI, PostgreSQL and Redis. Run migrations and fixture seeding explicitly. The `local_demo` mode is a limited frontend preview, not an API checkout substitute.
 
 ## Reporting issues
 
@@ -20,11 +20,11 @@ Search existing [issues](https://github.com/anmolsansi/OrderlyApp/issues) first.
 
 ## Verification
 
-Guest privacy, reliable mock ordering, accessibility, menu and staff workflows. Use synthetic fixtures only; do not introduce real payments or claim production readiness without release evidence.
+Run the applicable lint, typecheck, unit, contract, backend and end-to-end checks documented in the README and CI workflows. For ordering changes, verify guest isolation, server pricing, idempotency and receipt integrity.
 
 ## Project-specific considerations
 
-undefined
+Guest privacy, reliable mock ordering, accessibility, menu and staff workflows. Use synthetic fixtures only; do not introduce real payments or claim production readiness without release evidence.
 
 ## Security and privacy
 
