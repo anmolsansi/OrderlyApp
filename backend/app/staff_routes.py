@@ -20,6 +20,7 @@ from .live_menu import (
     AvailabilityUpdate, Menu, MenuItemUpdate, get_menu, put_item_availability, put_menu_item,
 )
 from .live_settings import Settings, SettingsUpdate, get_settings, put_settings
+from .live_tables import Table, Tables, TableUpdate, get_table, list_tables, put_table
 from .staff_memberships import (
     Membership, MembershipSummary, MembershipUpdate, get_member, invalid,
     list_members, list_own_memberships, put_member, unavailable,
@@ -207,3 +208,37 @@ async def update_restaurant_menu_item_availability(rid: str, item_id: str, reque
     menu = await run_in_threadpool(_write_item_availability, principal, rid, item_id, change)
     response.headers["Cache-Control"] = "no-store"
     return menu
+
+
+@router.get("/restaurants/{rid}/tables", response_model=Tables)
+def restaurant_tables(rid: str, response: Response, principal: StaffPrincipal = Depends(staff_principal)):
+    response.headers["Cache-Control"] = "no-store"
+    with staff_connection() as conn:
+        return list_tables(conn, principal, rid)
+
+
+@router.get("/restaurants/{rid}/tables/{table_id}", response_model=Table)
+def restaurant_table(rid: str, table_id: str, response: Response,
+                     principal: StaffPrincipal = Depends(staff_principal)):
+    response.headers["Cache-Control"] = "no-store"
+    with staff_connection() as conn:
+        return get_table(conn, principal, rid, table_id)
+
+
+def _write_table(principal: StaffPrincipal, rid: str, table_id: str, change: TableUpdate):
+    with staff_connection() as conn:
+        return put_table(conn, principal, rid, table_id, change)
+
+
+@router.put("/restaurants/{rid}/tables/{table_id}", response_model=Table,
+            responses={201: {"model": Table}},
+            openapi_extra={"requestBody": {"required": True, "content": {
+                "application/json": {"schema": TableUpdate.model_json_schema()}
+            }}})
+async def update_restaurant_table(rid: str, table_id: str, request: Request, response: Response,
+                                  principal: StaffPrincipal = Depends(staff_principal)):
+    change = await _read_update(request, TableUpdate)
+    table, created = await run_in_threadpool(_write_table, principal, rid, table_id, change)
+    response.status_code = 201 if created else 200
+    response.headers["Cache-Control"] = "no-store"
+    return table
