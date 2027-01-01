@@ -681,22 +681,24 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 
 **Evidence:** PR #108, integrated `d4f9ded3d2d5eaacdaecbb6d3e7d63f30d0b60dd`, CI [53170616055](https://github.com/anmolsansi/OrderlyApp/actions/runs/53170616055) 7/7; [RS-41 handoff](qa/rs41-execution-and-handoff.md). CON-41 scoped synthetic handoff approved and recorded, NOT FROZEN.
 
-**Then:** RS-12 is eligible for isolated development subject to its own prerequisites; NOT STARTED.
+**Then:** RS-12 provider verified and merged; see Step 18 for remaining gates.
 
 <a id="run-rs-12"></a>
 #### Step 18 — RS-12: Create active table links without granting order access
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-12.md). **Status:** Not completed.
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-12.md). **Status:** Provider verified and merged; scoped handoff recorded, full acceptance pending.
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-09, RS-10
 
-- [ ] **RS-12.01** — Create or version-update table scoped to restaurant; require unique normalized label.
-- [ ] **RS-12.02** — Return canonical shareable URL with safe URL encoding.
-- [ ] **RS-12.03** — Reject other restaurant table and explain inactive assignment; do not reveal guest/order IDs in table response.
+- [x] **RS-12.01** — Create or version-update table scoped to restaurant; require unique normalized label.
+- [x] **RS-12.02** — Return canonical shareable URL with safe URL encoding.
+- [x] **RS-12.03** — Reject other restaurant table and explain inactive assignment; do not reveal guest/order IDs in table response.
 - [ ] **RS-12.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
 - [ ] **RS-12.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
 
-**Then:** proceed to [RS-40](#run-rs-40) when ready, or choose another dependency-ready task while blocked.
+**Provider evidence:** PR #111, integrated `9dabf41d22159762f111b85793b2df9400547dd1`, [CI 53183542491](https://github.com/anmolsansi/OrderlyApp/actions/runs/53183542491) 7/7. RS-12.04/05 provider tests and scoped handoff recorded; downstream acceptance cases remain outstanding and are not checked. [Review package](qa/rs12-execution-and-handoff.md).
+
+**Then:** HOLD [RS-40](#run-rs-40) and further dispatch until the mandatory independent Cycle 02 checkpoint passes. NOT FROZEN.
 
 <a id="run-rs-40"></a>
 #### Step 19 — RS-40: Build live role shells and stable accessible feedback
