@@ -312,3 +312,8 @@ CI runs dependency security, web quality, backend/recovery and Chromium runtime.
 Implementation merged in PR #87 at `3d138f817ff4eaee3ef98a4d3a1758259c76fdeb`; the owner-supplied independent review passed exact head `99bcc29a7a7d35009cc7b4fbbc491f5899a75819` for synthetic scope. [Post-merge CI](https://github.com/anmolsansi/OrderlyApp/actions/runs/45863431986) passed all seven jobs (420 backend tests, no skips, one warning). The documentation-only closeout becomes effective upon owner acceptance and merge; live activation remains disabled.
 
 Staff principal contains only the verified Clerk subject, with fresh DB role checks, separate enrollment and version-bound reactivation approvals, restricted runtime role and READ COMMITTED locked mutations. Migration 010 extends append-only audit protection. Future downstream writers must preserve the accepted transaction boundary and obtain explicit settings-write grant approval; existing mock authority remains separate. See the [maintained acceptance record](contracts/restaurant-service-v1.md#final-synthetic-acceptance-record--2026-11-26).
+
+
+## RS-41 typed live adapter (2027-01-01)
+
+`lib/live-api.ts`, `lib/live-types.ts`, and `tests/live-api.test.ts` define the scoped CON-41 synthetic client boundary at `d4f9ded3d2d5eaacdaecbb6d3e7d63f30d0b60dd`. See [execution/handoff](qa/rs41-execution-and-handoff.md). Existing mock API remains separate; no configuration or backend changes. CON-41 NOT FROZEN.

@@ -968,6 +968,8 @@ Snapshot JSON is strictly validated, containing campaign version/channel/content
 
 ##### CON-41 — Create a typed live API adapter with safe uncertainty
 
+**Synthetic development acceptance COMPLETE; scoped `CON-41` handoff APPROVED AND RECORDED at `main@d4f9ded3d2d5eaacdaecbb6d3e7d63f30d0b60dd`.** Contract NOT FROZEN; independent Cycle 02 review and formal freeze remain deferred to the post-RS-12 checkpoint. [Evidence](../qa/rs41-execution-and-handoff.md). No wire contract amendment.
+
 - **Provider / source-of-truth owner:** RS-41 (client); source: **CREATE** `lib/live-api.ts`.
 - **Consumers:** RS-42, RS-44, RS-47, RS-50, RS-51, RS-52, RS-58, RS-66.
 - **Type:** schema/API/function/config boundary as specified below.

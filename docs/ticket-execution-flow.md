@@ -669,17 +669,19 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 <a id="run-rs-41"></a>
 #### Step 17 — RS-41: Create a typed live API adapter with safe uncertainty
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-41.md). **Status:** Not completed.
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-41.md). **Status:** Complete (synthetic development acceptance).
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-07
 
-- [ ] **RS-41.01** — Implement only documented routes; strict runtime response checks for receipt amounts/IDs/version.
-- [ ] **RS-41.02** — Pass AbortSignal for reads, keep mutation identity outside transient component render.
-- [ ] **RS-41.03** — Do not broaden lib/api.ts mock receipt decoder to accept live shapes.
-- [ ] **RS-41.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
-- [ ] **RS-41.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
+- [x] **RS-41.01** — Implement only documented routes; strict runtime response checks for receipt amounts/IDs/version.
+- [x] **RS-41.02** — Pass AbortSignal for reads, keep mutation identity outside transient component render.
+- [x] **RS-41.03** — Do not broaden lib/api.ts mock receipt decoder to accept live shapes.
+- [x] **RS-41.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
+- [x] **RS-41.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
 
-**Then:** proceed to [RS-12](#run-rs-12) when ready, or choose another dependency-ready task while blocked.
+**Evidence:** PR #108, integrated `d4f9ded3d2d5eaacdaecbb6d3e7d63f30d0b60dd`, CI [53170616055](https://github.com/anmolsansi/OrderlyApp/actions/runs/53170616055) 7/7; [RS-41 handoff](qa/rs41-execution-and-handoff.md). CON-41 scoped synthetic handoff approved and recorded, NOT FROZEN.
+
+**Then:** RS-12 is eligible for isolated development subject to its own prerequisites; NOT STARTED.
 
 <a id="run-rs-12"></a>
 #### Step 18 — RS-12: Create active table links without granting order access
