@@ -686,7 +686,7 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 <a id="run-rs-12"></a>
 #### Step 18 — RS-12: Create active table links without granting order access
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-12.md). **Status:** Provider verified and merged; scoped handoff recorded, full acceptance pending.
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-12.md). **Status:** Scoped provider accepted; full live consumer acceptance pending.
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-09, RS-10
 
@@ -698,7 +698,7 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 
 **Provider evidence:** PR #111, integrated `9dabf41d22159762f111b85793b2df9400547dd1`, [CI 53183542491](https://github.com/anmolsansi/OrderlyApp/actions/runs/53183542491) 7/7. RS-12.04/05 provider tests and scoped handoff recorded; downstream acceptance cases remain outstanding and are not checked. [Review package](qa/rs12-execution-and-handoff.md).
 
-**Then:** HOLD [RS-40](#run-rs-40) and further dispatch until the mandatory independent Cycle 02 checkpoint passes. NOT FROZEN.
+**Then:** Independent checkpoint PASS after C02-F01 remediation. [Independent decision](qa/cycle02-independent-review.md). [RS-40](#run-rs-40) and downstream tickets remain not dispatched; owner formal freeze/dispatch decision and applicable entry gates still required. NOT FROZEN.
 
 <a id="run-rs-40"></a>
 #### Step 19 — RS-40: Build live role shells and stable accessible feedback
