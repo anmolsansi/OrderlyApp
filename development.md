@@ -83,8 +83,8 @@ Each row represents a provisional interval. Either intern can take its next elig
 |---|---|---|---|
 | Intake | RS-08 closeout with operator | RF-02 commercial draft | Separate hosted evidence and document work. Owner records the CON-08 decision. |
 | C2.4 | RS-10 menu, after CON-08 | **Complete (synthetic dev acceptance)** — PR `#105` merged at `f40677e`, CI `52475418914` `7/7` | Scoped `CON-10` handoff approved & recorded (`NOT FROZEN`; post-`RS-12` review deferred). Additive `011_live_menu_items.sql`, least-privilege grants, guard, staff routes & PG16/Redis 7 proof (`W7-C/D` per `#92` comment `7237873567`). See [RS-10 execution & handoff](docs/qa/rs10-execution-and-handoff.md). Future migrations (`RS-16`/`RS-24`/`RS-27`) assign next contiguous slot when dispatched. |
-| C2.5 | RS-41 typed API adapter | **Complete (synthetic dev acceptance)** — PR #108 merged at `d4f9ded`, CI 53170616055 7/7 | Scoped CON-41 handoff APPROVED AND RECORDED, NOT FROZEN; [five-packet engineering review](docs/qa/rs41-execution-and-handoff.md). RS-12 eligible subject to prerequisites; NOT STARTED. |
-| C2.6 | RS-12 table links | Available for review | Sixth integrated ticket triggers independent review of RS-07, 09, 08, 10, 41 and 12 against the RS-06 baseline. |
+| C2.5 | RS-41 typed API adapter | **Complete (synthetic dev acceptance)** — PR #108 merged at `d4f9ded`, CI 53170616055 7/7 | Scoped CON-41 handoff APPROVED AND RECORDED, NOT FROZEN; [five-packet engineering review](docs/qa/rs41-execution-and-handoff.md). RS-12 provider integrated via #111; see C2.6. |
+| C2.6 | RS-12 table links | Provider verified and merged (PR #111, `9dabf41`, CI 53183542491 7/7) | Scoped CON-12 provider handoff recorded; downstream assertions remain blocked; sixth integrated provider triggers independent review. [Evidence and review package](docs/qa/rs12-execution-and-handoff.md). |
 | C2 gate | Address linked findings if assigned | Supply evidence if requested | Independent reviewer records decision on exact integrated SHA. RS-40 waits for PASS. |
 | 1 · 0.5 d | [RS-40](#rs-40) | [RS-13](#rs-13) | Separate writes: `app/components/FormErrors.tsx` and `backend/app/live_catalog.py`. Isolate services. |
 | 2 · 1 d | [RS-16](#rs-16) | [RS-50](#rs-50) | Separate writes: `backend/app/live_promotions.py` and `app/components/OwnerSettings.tsx`. Isolate services. |
@@ -1054,7 +1054,7 @@ Full inputs, SQL/DTOs, security and migration rules, baseline evidence and defin
 
 ### RS-12 · Create active table links without granting order access
 
-**Planned.** Implementation. Entry gates: RF-05, RS-01, RS-09, RS-10, RS-41. Manager confirms provider acceptance and grants one owner the listed write scope before dispatch.
+**RS-12 scoped synthetic provider implementation VERIFIED AND MERGED at `main@9dabf41d22159762f111b85793b2df9400547dd1`; owner-authorized CON-12 provider handoff recorded, NOT FROZEN.** Live consumer acceptance criteria 1–3 remain partially or wholly blocked as below; formal Cycle 02 independent review is required now, before RS-40 or further dispatch. No hosted or commercial readiness. [Evidence and review package](docs/qa/rs12-execution-and-handoff.md).
 
 **Cycle 02 close.** The staff route writer must have released RS-10. Use the restricted disposable DB and record CON-09/10 exact handoffs. The integration owner supplies the six-ticket diff and merge ledger to the independent reviewer. Hold RS-40 until findings are closed and the reviewer records PASS.
 
