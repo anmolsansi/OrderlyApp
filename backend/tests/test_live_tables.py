@@ -334,3 +334,82 @@ def test_active_context_row_lock_prevents_concurrent_deactivation(
                                               live_tables.TableUpdate.model_validate(body(1, active=False)))
     assert client.put(url(rid, tid), headers=headers, json=body(1, active=False)).status_code == 200
     assert state(postgres_database_url, rid)[0]["active"] is False
+
+
+def test_table_grants_and_effective_guard(client, auth, tenants, staff_runtime_url, postgres_database_url):
+    from psycopg import sql
+    from psycopg.conninfo import conninfo_to_dict
+    from app.staff_db_security import assert_staff_runtime_role
+    from scripts.configure_staff_runtime import grant_staff_runtime
+
+    rid, tid = tenants["a"], str(uuid4())
+    h = auth(tenants["owner"])
+    role = conninfo_to_dict(staff_runtime_url)["user"]
+    identity = sql.Identifier(role)
+    assert client.put(url(rid, tid), headers=h, json=body()).status_code == 201
+    before = state(postgres_database_url, rid)
+
+    with psycopg.connect(staff_runtime_url, row_factory=dict_row) as runtime:
+        assert_staff_runtime_role(runtime)
+        denied = [
+            ("INSERT INTO live_tables (restaurant_id,id,label,active,version) VALUES (%s,%s,'Forbidden',true,7)", (rid, uuid4())),
+            ("UPDATE live_tables SET id=%s WHERE restaurant_id=%s AND id=%s", (uuid4(), rid, tid)),
+            ("UPDATE live_tables SET restaurant_id=%s WHERE restaurant_id=%s AND id=%s", (tenants["b"], rid, tid)),
+            ("DELETE FROM live_tables WHERE restaurant_id=%s AND id=%s", (rid, tid)),
+            ("TRUNCATE live_tables", ()),
+            ("ALTER TABLE live_tables ADD COLUMN forbidden boolean", ()),
+        ]
+        for statement, params in denied:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), runtime.transaction():
+                runtime.execute(statement, params)
+
+    # Each missing or excessive grant independently fails closed at the actual login.
+    for statement in (
+        "REVOKE SELECT ON public.live_tables FROM {}",
+        "REVOKE INSERT (active) ON public.live_tables FROM {}",
+        "REVOKE UPDATE (version) ON public.live_tables FROM {}",
+        "GRANT INSERT ON public.live_tables TO {}",
+        "GRANT INSERT (version) ON public.live_tables TO {}",
+        "GRANT UPDATE (id) ON public.live_tables TO {}",
+        "GRANT UPDATE (restaurant_id) ON public.live_tables TO {}",
+        "GRANT DELETE ON public.live_tables TO {}",
+        "GRANT TRUNCATE ON public.live_tables TO {}",
+        "GRANT TRIGGER ON public.live_tables TO {}",
+        "GRANT REFERENCES (id) ON public.live_tables TO {}",
+        "GRANT UPDATE (label) ON public.live_tables TO {} WITH GRANT OPTION",
+    ):
+        with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+            admin.execute(sql.SQL(statement).format(identity))
+        try:
+            error(client.get(url(rid), headers=h), 503, "storage_unavailable")
+            error(client.put(url(rid, tid), headers=h, json=body(1, "Denied")), 503, "storage_unavailable")
+            assert state(postgres_database_url, rid) == before
+        finally:
+            with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+                grant_staff_runtime(admin, role)
+        assert client.get(url(rid), headers=h).status_code == 200
+
+    # Effective PUBLIC column rights must fail closed, not be hidden by direct grants.
+    with psycopg.connect(postgres_database_url) as admin:
+        admin.execute("GRANT UPDATE (id) ON public.live_tables TO PUBLIC")
+    try:
+        error(client.get(url(rid), headers=h), 503, "storage_unavailable")
+        error(client.put(url(rid, tid), headers=h, json=body(1, "Denied")), 503, "storage_unavailable")
+    finally:
+        with psycopg.connect(postgres_database_url) as admin:
+            admin.execute("REVOKE UPDATE (id) ON public.live_tables FROM PUBLIC")
+
+    # Ownership is forbidden even when the role has no elevated role attributes.
+    with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+        original_owner = admin.execute("SELECT current_user AS owner").fetchone()["owner"]
+        admin.execute(sql.SQL("ALTER TABLE public.live_tables OWNER TO {}").format(identity))
+    try:
+        error(client.get(url(rid), headers=h), 503, "storage_unavailable")
+    finally:
+        with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+            admin.execute(sql.SQL("ALTER TABLE public.live_tables OWNER TO {}").format(sql.Identifier(original_owner)))
+            grant_staff_runtime(admin, role)
+            grant_staff_runtime(admin, role)
+
+    assert state(postgres_database_url, rid) == before
+    assert client.put(url(rid, tid), headers=h, json=body(1, "Allowed")).status_code == 200

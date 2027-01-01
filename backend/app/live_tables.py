@@ -205,7 +205,9 @@ def require_active_table(conn: Any, rid: str, table_id: str) -> None:
     """CON-12 context-only predicate for future quote/checkout transactions.
 
     The caller must already own its guest/cart/order authorization and transaction.
-    A shared row lock prevents deactivation before that transaction completes.
+    If it also locks the restaurant parent, acquire that lock before this predicate
+    to preserve the parent-before-table writer lock order. A shared row lock
+    prevents deactivation before that transaction completes.
     No guest, order, or membership data is read or returned.
     """
     if conn.info.transaction_status != TransactionStatus.INTRANS:
