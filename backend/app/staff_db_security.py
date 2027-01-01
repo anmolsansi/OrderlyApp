@@ -23,6 +23,17 @@ def assert_staff_runtime_role(conn):
           AND has_table_privilege(current_user, 'public.menu_items', 'SELECT')
           AND NOT has_table_privilege(current_user, 'public.menu_items', 'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
           AND NOT has_any_column_privilege(current_user, 'public.menu_items', 'INSERT,UPDATE')
+          -- C02-F01: W6-C/W7-C/D forbid REFERENCES and delegation, including
+          -- column-level and PUBLIC grants that survive an operator regrant.
+          AND NOT EXISTS (
+              SELECT 1
+              FROM (VALUES ('public.restaurants'), ('public.live_restaurants'),
+                           ('public.menu_items'), ('public.live_menu_items')) AS target(table_name)
+              WHERE has_table_privilege(current_user, target.table_name,
+                          'REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
+                 OR has_any_column_privilege(current_user, target.table_name,
+                          'REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
+          )
           AND NOT EXISTS (
               SELECT 1 FROM (VALUES
                 ('public.restaurants', 'name'), ('public.restaurants', 'is_open'),

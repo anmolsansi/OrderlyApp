@@ -413,3 +413,83 @@ def test_table_grants_and_effective_guard(client, auth, tenants, staff_runtime_u
 
     assert state(postgres_database_url, rid) == before
     assert client.put(url(rid, tid), headers=h, json=body(1, "Allowed")).status_code == 200
+
+
+def test_cycle02_settings_menu_guard_rejects_references_and_delegation(
+    client, auth, tenants, staff_runtime_url, postgres_database_url
+):
+    """Independent C02-F01 reproduction: prior grants must fail closed too."""
+    from psycopg import sql
+    from psycopg.conninfo import conninfo_to_dict
+    from app.staff_db_security import assert_staff_runtime_role
+    from scripts.configure_staff_runtime import grant_staff_runtime
+
+    rid, tid = tenants["a"], str(uuid4())
+    headers = auth(tenants["owner"])
+    role = conninfo_to_dict(staff_runtime_url)["user"]
+    identity = sql.Identifier(role)
+    assert client.put(url(rid, tid), headers=headers, json=body()).status_code == 201
+    before = state(postgres_database_url, rid)
+
+    def blocked():
+        with psycopg.connect(staff_runtime_url, row_factory=dict_row) as runtime:
+            with pytest.raises(MembershipError) as exc:
+                assert_staff_runtime_role(runtime)
+            assert (exc.value.status_code, exc.value.code) == (503, "storage_unavailable")
+        error(client.get(url(rid), headers=headers), 503, "storage_unavailable")
+        error(client.put(url(rid, tid), headers=headers, json=body(1, "Denied")), 503, "storage_unavailable")
+        assert state(postgres_database_url, rid) == before
+
+    for table, column in (
+        ("restaurants", "id"), ("live_restaurants", "restaurant_id"),
+        ("menu_items", "id"), ("live_menu_items", "id"),
+    ):
+        target = sql.Identifier("public", table)
+        col = sql.Identifier(column)
+        for grantee in (identity, sql.SQL("PUBLIC")):
+            with psycopg.connect(postgres_database_url) as admin:
+                admin.execute(sql.SQL("GRANT REFERENCES ({}) ON {} TO {}").format(col, target, grantee))
+            try:
+                blocked()
+                if grantee == sql.SQL("PUBLIC"):
+                    with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+                        grant_staff_runtime(admin, role)
+                    blocked()  # Direct regrant must not mask effective PUBLIC rights.
+            finally:
+                with psycopg.connect(postgres_database_url) as admin:
+                    admin.execute(sql.SQL("REVOKE REFERENCES ({}) ON {} FROM {}").format(col, target, grantee))
+            assert client.get(url(rid), headers=headers).status_code == 200
+        # Table-level REFERENCES must be rejected, not only column privileges.
+        with psycopg.connect(postgres_database_url) as admin:
+            admin.execute(sql.SQL("GRANT REFERENCES ON {} TO {}").format(target, identity))
+        try:
+            blocked()
+        finally:
+            with psycopg.connect(postgres_database_url) as admin:
+                admin.execute(sql.SQL("REVOKE REFERENCES ON {} FROM {}").format(target, identity))
+
+    for table, privilege in (
+        ("restaurants", "UPDATE (name)"), ("live_restaurants", "UPDATE (brand_label)"),
+        ("live_menu_items", "INSERT (id)"), ("live_menu_items", "UPDATE (name)"),
+        ("restaurants", "SELECT"), ("live_restaurants", "SELECT"),
+        ("menu_items", "SELECT"), ("live_menu_items", "SELECT"),
+        ("menu_items", "SELECT (id)"),
+    ):
+        target = sql.Identifier("public", table)
+        right = sql.SQL(privilege)  # Fixed test-owned SQL privilege expressions.
+        with psycopg.connect(postgres_database_url) as admin:
+            admin.execute(sql.SQL("GRANT {} ON {} TO {} WITH GRANT OPTION").format(right, target, identity))
+        try:
+            blocked()
+        finally:
+            with psycopg.connect(postgres_database_url) as admin:
+                admin.execute(sql.SQL("REVOKE GRANT OPTION FOR {} ON {} FROM {}").format(right, target, identity))
+        assert client.get(url(rid), headers=headers).status_code == 200
+
+    with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+        admin.execute(sql.SQL("GRANT UPDATE (name) ON public.restaurants TO {} WITH GRANT OPTION").format(identity))
+        grant_staff_runtime(admin, role)
+    with psycopg.connect(staff_runtime_url, row_factory=dict_row) as runtime:
+        assert_staff_runtime_role(runtime)
+        assert not runtime.execute("SELECT has_column_privilege(current_user, 'public.restaurants', 'name', 'UPDATE WITH GRANT OPTION') AS allowed").fetchone()["allowed"]
+    assert client.put(url(rid, tid), headers=headers, json=body(1, "Allowed")).status_code == 200
