@@ -50,6 +50,7 @@ export type PreparedCommand<T> = Readonly<{ key: string; restaurantId: string; p
 export function createLiveApi(transport: Transport = fetch) {
   async function request<T>(method: 'GET'|'PUT'|'POST', path: string, rid: string, decode: (value: unknown) => T, options: Options = {}): Promise<Result<T>> {
     const mutation = method !== 'GET';
+    const protectedStaff = path.startsWith('/staff/');
     const beforehand = (code:string,message:string) => failure(code,message,mutation && options.recovery ? 'uncertain' : 'definitive');
     let sent = false;
     let signal: AbortSignal | undefined;
@@ -58,7 +59,8 @@ export function createLiveApi(transport: Transport = fetch) {
       signal = options.signal ? AbortSignal.any([options.signal,timeout]) : timeout;
       if (signal.aborted) return beforehand('cancelled','Request cancelled');
       const headers: Record<string,string> = {Accept:'application/json'};
-      if (options.access) {
+      if (protectedStaff) {
+        if (!options.access) return beforehand('staff_auth_required','Staff access unavailable');
         const access = await abortable(options.access(),signal);
         if (signal.aborted) return beforehand('cancelled','Request cancelled');
         if (!access || access.restaurantId !== rid || access.signal.aborted || typeof access.token !== 'string' || !/^[!-~]{1,16384}$/.test(access.token)) return beforehand('staff_auth_required','Staff access unavailable');
@@ -69,7 +71,7 @@ export function createLiveApi(transport: Transport = fetch) {
       if (options.body !== undefined) headers['Content-Type'] = 'application/json';
       if (options.key !== undefined) headers['Idempotency-Key'] = options.key;
       sent = true;
-      const response = await abortable(transport(BASE+path,{method,headers,body:options.body,signal,credentials:options.access ? 'omit' : 'same-origin',cache:'no-store',mode:'same-origin',redirect:'error'}),signal);
+      const response = await abortable(transport(BASE+path,{method,headers,body:options.body,signal,credentials:protectedStaff ? 'omit' : 'same-origin',cache:'no-store',mode:'same-origin',redirect:'error'}),signal);
       if (signal.aborted) return failure('cancelled','Request cancelled',mutation ? 'uncertain' : 'definitive');
       const payload: unknown = await abortable(response.json(),signal);
       if (signal.aborted) return failure('cancelled','Request cancelled',mutation ? 'uncertain' : 'definitive');
@@ -90,11 +92,19 @@ export function createLiveApi(transport: Transport = fetch) {
     const serialized = JSON.stringify(body);
     let unresolved = recovery;
     let pending = false;
+    let originalScope: AbortSignal | undefined;
+    // A prepared staff operation must never migrate to a new selected authority.
+    const scopedAccess: FreshStaffAccess | undefined = access && (async () => {
+      const current = await access();
+      if (!current || current.restaurantId !== rid || current.signal.aborted || (originalScope && originalScope !== current.signal)) return null;
+      originalScope = current.signal;
+      return current;
+    });
     return Object.freeze({key,restaurantId:rid,path:BASE+path,body:serialized,async execute(signal?:AbortSignal) {
       if (pending) return uncertainty('command_pending','Original command is still pending');
       pending = true;
       try {
-        const result = await request('POST',path,rid,decode,{key,body:serialized,access,signal,recovery:unresolved});
+        const result = await request('POST',path,rid,decode,{key,body:serialized,access:scopedAccess,signal,recovery:unresolved});
         unresolved = !result.ok && result.error.kind === 'uncertain';
         return result;
       } finally { pending = false; }

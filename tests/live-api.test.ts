@@ -176,3 +176,23 @@ describe('CON-41 gateway integration and lifecycle',()=>{
     expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toMatchObject({expected_catalog_version:1,item:{id:oid,price_cents:1200,modifier_groups:[]}});
   });
 });
+
+describe('CON-41 credential scope fencing',()=>{
+  it('never sends a staff request with guest credentials even if access is unavailable at runtime',async()=>{
+    const send=transport();
+    // Deliberately exercise an invalid JS caller rather than relying only on TS types.
+    const invalidAccess=undefined as unknown as Parameters<ReturnType<typeof createLiveApi>['getMenu']>[1];
+    expect(await createLiveApi(send).getMenu(rid,invalidAccess)).toMatchObject({ok:false,error:{code:'staff_auth_required'}});
+    expect(send).not.toHaveBeenCalled();
+  });
+  it('refuses a prepared staff replay across a new authority scope for the same restaurant',async()=>{
+    const first=new AbortController(), second=new AbortController(); let scope=first;
+    const get=()=>access(scope)();
+    const send=transport().mockRejectedValue(new Error('synthetic failure'));
+    const command=createLiveApi(send).preparePaymentReversal(rid,oid,key,get,{expectedVersion:3,paymentEventId:'00000011-1111-4111-8111-111111111111',reason:'Synthetic correction'});
+    expect(await command.execute()).toMatchObject({ok:false,error:{kind:'uncertain'}});
+    first.abort(); scope=second;
+    expect(await command.execute()).toMatchObject({ok:false,error:{kind:'uncertain',code:'staff_auth_required'}});
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
