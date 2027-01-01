@@ -968,8 +968,6 @@ Snapshot JSON is strictly validated, containing campaign version/channel/content
 
 ##### CON-41 — Create a typed live API adapter with safe uncertainty
 
-**Synthetic development acceptance COMPLETE; scoped `CON-41` handoff APPROVED AND RECORDED at `main@d4f9ded3d2d5eaacdaecbb6d3e7d63f30d0b60dd`.** Contract NOT FROZEN; independent Cycle 02 review and formal freeze remain deferred to the post-RS-12 checkpoint. [Evidence](../qa/rs41-execution-and-handoff.md). No wire contract amendment.
-
 - **Provider / source-of-truth owner:** RS-41 (client); source: **CREATE** `lib/live-api.ts`.
 - **Consumers:** RS-42, RS-44, RS-47, RS-50, RS-51, RS-52, RS-58, RS-66.
 - **Type:** schema/API/function/config boundary as specified below.
@@ -1531,3 +1529,7 @@ The [governance amendment and pinned W6 evidence](../../development.md#independe
 #### CON-08 closeout status note — 2026-12-05 (no contract shape change)
 
 RS-08 merged via PR #96 at `504e8b54c2b9db9385e7fa49f08fb46af288404c` ([integrated CI 46932782687](https://github.com/anmolsansi/OrderlyApp/actions/runs/46932782687) 7/7) and current `main` `a90ff3862e8959cadfdef481364790c6a94a5329` passed [Stabilization CI 47090889901](https://github.com/anmolsansi/OrderlyApp/actions/runs/47090889901) 7/7. Fresh 2026-12-05 hosted verification passed warm guest catalog (12 restaurants), staff unavailable UI (`"Staff sign-in is unavailable."`), and warm anonymous `/api/orderly/live/staff/memberships` denial (`503 storage_unavailable`), while reproducing the cold-start guest catalog timeout (`504 upstream_timeout` at `6.022s` due to 5,000 ms gateway/client timeouts vs ~18s Render free-tier wake) and confirming hosted `GET /health/ready` fails closed with `503` `missing_migrations`. Unconditional guest catalog reliability is **NOT PASSED**, hosted schema readiness is **BLOCKED** (individual migration ledger entries unknown; separate [ops #99](https://github.com/anmolsansi/OrderlyApp/issues/99), not an isolated RS-10 prerequisite), CON-08 remains **NOT FROZEN**, and RS-10 remains gated until the guest cold-start recovery fix passes independent cold gateway and browser tests plus warm catalog and staff fail-closed checks on the integrated deployment and the owner records explicit CON-08 handoff approval. See [RS-08 closeout](../tickets/restaurant-service/RS-08.md).
+
+## RS-41 implementation acceptance and scoped CON-41 handoff
+
+**Synthetic development acceptance COMPLETE; scoped `CON-41` handoff APPROVED AND RECORDED at `main@d4f9ded3d2d5eaacdaecbb6d3e7d63f30d0b60dd`.** Contract NOT FROZEN; independent Cycle 02 review and formal freeze remain deferred to the post-RS-12 checkpoint. [Evidence](../qa/rs41-execution-and-handoff.md). No wire contract amendment.
