@@ -83,7 +83,7 @@ Each row represents a provisional interval. Either intern can take its next elig
 |---|---|---|---|
 | Intake | RS-08 closeout with operator | RF-02 commercial draft | Separate hosted evidence and document work. Owner records the CON-08 decision. |
 | C2.4 | RS-10 menu, after CON-08 | **Complete (synthetic dev acceptance)** — PR `#105` merged at `f40677e`, CI `52475418914` `7/7` | Scoped `CON-10` handoff approved & recorded (`NOT FROZEN`; post-`RS-12` review deferred). Additive `011_live_menu_items.sql`, least-privilege grants, guard, staff routes & PG16/Redis 7 proof (`W7-C/D` per `#92` comment `7237873567`). See [RS-10 execution & handoff](docs/qa/rs10-execution-and-handoff.md). Future migrations (`RS-16`/`RS-24`/`RS-27`) assign next contiguous slot when dispatched. |
-| C2.5 | Available for review | RS-41 typed API adapter (**ELIGIBLE** for isolated synthetic dev; NOT started) | Fifth integrated cycle ticket triggers combined engineering diff/contract review. `RS-12` remains NOT started and waits for `RS-41`. |
+| C2.5 | RS-41 typed API adapter | **Complete (synthetic dev acceptance)** — PR #108 merged at `d4f9ded`, CI 53170616055 7/7 | Scoped CON-41 handoff APPROVED AND RECORDED, NOT FROZEN; [five-packet engineering review](docs/qa/rs41-execution-and-handoff.md). RS-12 eligible subject to prerequisites; NOT STARTED. |
 | C2.6 | RS-12 table links | Available for review | Sixth integrated ticket triggers independent review of RS-07, 09, 08, 10, 41 and 12 against the RS-06 baseline. |
 | C2 gate | Address linked findings if assigned | Supply evidence if requested | Independent reviewer records decision on exact integrated SHA. RS-40 waits for PASS. |
 | 1 · 0.5 d | [RS-40](#rs-40) | [RS-13](#rs-13) | Separate writes: `app/components/FormErrors.tsx` and `backend/app/live_catalog.py`. Isolate services. |
@@ -1003,7 +1003,7 @@ Full inputs, SQL/DTOs, security and migration rules, baseline evidence and defin
 
 ### RS-41 · Create a typed live API adapter with safe uncertainty
 
-**Planned.** Implementation. Entry gates: RF-05, RS-01, RS-07, RS-10. Manager confirms provider acceptance and grants one owner the listed write scope before dispatch.
+**Synthetic development acceptance COMPLETE; scoped `CON-41` handoff APPROVED AND RECORDED at `main@d4f9ded3d2d5eaacdaecbb6d3e7d63f30d0b60dd`.** Contract NOT FROZEN; independent Cycle 02 review and formal freeze remain deferred to the post-RS-12 checkpoint. [Evidence and handoff](docs/qa/rs41-execution-and-handoff.md). Entry gates verified: RF-05, RS-01, RS-07, RS-10.
 
 **Cycle 02 dispatch.** Wait for RS-10 in the owner-approved sequence. Begin with `tests/live-api.test.ts`; own the `lib/live-api.ts` and `lib/live-types.ts` adapter. Match the pinned CON-07 allowlist and keep the original command identity after an uncertain write. Merge and run the five-packet engineering review before RS-12.
 
