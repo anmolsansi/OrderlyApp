@@ -321,3 +321,7 @@ Staff principal contains only the verified Clerk subject, with fresh DB role che
 ## RS-12 versioned owner table provider (2027-01-01)
 
 `backend/app/live_tables.py` and scoped staff routes provide CON-12 at `9dabf41d22159762f111b85793b2df9400547dd1`; explicit grant/guard expansion (SELECT plus four insert and three update columns) and actual-login tests. Existing migration 007 composite table schema unchanged. Context URL is never authority; future guest quote and checkout must validate active restaurant/table within their own authorized transaction. [Provider evidence and independent review package](qa/rs12-execution-and-handoff.md). CON-12 NOT FROZEN; downstream dispatch blocked until Cycle 02 independently passes.
+
+## Cycle 02 independent acceptance and guard correction
+
+**Independent Cycle 02 synthetic/provider checkpoint PASS at `00754665dde212e1216751ce8b8b74988f5db57a` after remediation C02-F01 (PR #113); CON-12 scoped provider accepted, NOT FROZEN.** Downstream full live consumer evidence, formal freeze/owner dispatch decision, hosted and commercial readiness remain separate. [Review record](qa/cycle02-independent-review.md). Previous provider checkpoint pending statements superseded by this explicit decision; no real grant, schema change or user activation.
