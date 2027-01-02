@@ -175,3 +175,66 @@ def test_privileges_and_failed_audit_roll_back(client, auth, tenants, staff_runt
     before = state(postgres_database_url, rid)
     error(client.put(path(rid, oid), headers=h, json=body(1, active=True)), 503, "storage_unavailable")
     assert state(postgres_database_url, rid) == before
+
+
+def test_queued_membership_revocation(client, auth, tenants, staff_runtime_url, postgres_database_url, monkeypatch):
+    from threading import Event
+    from app.staff_identity import StaffPrincipal
+    from app.staff_memberships import MembershipError
+    rid, oid = tenants["a"], str(uuid4())
+    assert client.put(path(rid, oid), headers=auth(tenants["owner"]), json=body()).status_code == 201
+    reached = Event()
+    real_lock = offers._lock_restaurant
+    def observed_lock(*args, **kwargs):
+        reached.set()
+        return real_lock(*args, **kwargs)
+    monkeypatch.setattr(offers, "_lock_restaurant", observed_lock)
+    before = state(postgres_database_url, rid)
+    def queued():
+        with psycopg.connect(staff_runtime_url, row_factory=dict_row) as conn:
+            try:
+                offers.put_offer(conn, StaffPrincipal(tenants["owner"]), rid, oid,
+                                 offers.OfferUpdate.model_validate(body(1, active=True)))
+            except MembershipError as exc:
+                return exc.code
+        return "unexpected_success"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with psycopg.connect(postgres_database_url) as admin:
+            admin.execute("SELECT 1 FROM live_restaurants WHERE restaurant_id=%s FOR UPDATE", (rid,))
+            admin.execute("UPDATE live_memberships SET active=false WHERE restaurant_id=%s AND clerk_user_id=%s",
+                          (rid, tenants["owner"]))
+            future = pool.submit(queued)
+            assert reached.wait(timeout=5)
+        assert future.result(timeout=5) == "not_found"
+    assert state(postgres_database_url, rid) == before
+
+
+def test_redemption_and_receipt_history_survive_edit(client, auth, tenants, postgres_database_url):
+    rid, other, oid, order_id = tenants["a"], tenants["b"], str(uuid4()), str(uuid4())
+    h = auth(tenants["owner"])
+    assert client.put(path(rid, oid), headers=h, json=body()).status_code == 201
+    # Admin-only seed simulates the future consumer's already committed history.
+    snapshot = {"restaurant_id": rid, "id": order_id, "offer_version": 1}
+    with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+        for tenant in (rid, other):
+            admin.execute("INSERT INTO live_orders(restaurant_id,id,status,created_at,updated_at) VALUES (%s,%s,'Submitted',now(),now())", (tenant, order_id))
+        admin.execute("INSERT INTO live_receipts(restaurant_id,id,snapshot) VALUES (%s,%s,%s::jsonb)", (rid, order_id, json.dumps(snapshot)))
+        admin.execute("INSERT INTO live_redemptions(restaurant_id,offer_id,order_id,offer_version) VALUES (%s,%s,%s,1)", (rid, oid, order_id))
+        admin.execute("UPDATE live_offers SET consumed=1 WHERE restaurant_id=%s AND id=%s", (rid, oid))
+        with pytest.raises(psycopg.errors.ForeignKeyViolation), admin.transaction():
+            admin.execute("INSERT INTO live_redemptions(restaurant_id,offer_id,order_id,offer_version) VALUES (%s,%s,%s,1)", (other, oid, order_id))
+    before = state(postgres_database_url, rid)
+    result = client.put(path(rid, oid), headers=h, json=body(1, active=True))
+    assert result.status_code == 200 and result.json()["consumed"] == 1
+    assert state(postgres_database_url, rid)[2] == before[2]
+    with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+        assert admin.execute("SELECT snapshot FROM live_receipts WHERE restaurant_id=%s AND id=%s", (rid, order_id)).fetchone()["snapshot"] == snapshot
+
+
+@pytest.mark.parametrize("patch,field", [({"percent_bps": 10001},"percent_bps"), ({"max_discount_minor": True},"max_discount_minor"),
+                                        ({"ends_at": "2026-10-11T08:00:00Z"},"ends_at"), ({"max_redemptions": 0},"max_redemptions")])
+def test_invalid_http_does_not_write(client, auth, tenants, postgres_database_url, patch, field):
+    rid, oid = tenants["a"], str(uuid4())
+    before = state(postgres_database_url, rid)
+    error(client.put(path(rid, oid), headers=auth(tenants["owner"]), json=body() | patch), 422, "invalid_input", [field])
+    assert state(postgres_database_url, rid) == before
