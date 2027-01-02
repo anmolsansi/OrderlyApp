@@ -4860,6 +4860,8 @@ Release rollback never drops retained business history. No canary infrastructure
 
 ## Independent security review cadence
 
+**January 2, 2027 owner decision (effective project-wide):** Follow the [replacement engineering review governance](docs/review-governance.md) for all current and future work. The previously mandatory Graphify dependency is retired permanently; its historical evidence and findings are preserved. Independent reviews, exact-revision CI, formal freeze and production gates remain mandatory.
+
 
 **Owner-authorized amendment (November 28, 2026; effective only after owner merges this governance PR):** Cycle 02 may use an explicitly approved, technically validated, exact-version **synthetic development handoff** in place of waiting for independent security signoff or formal provider freeze solely for isolated synthetic implementation. This is a one-cycle exception, not a production waiver. The independent comprehensive checkpoint remains after RS-12 and before RS-40; the five-packet engineering diff/contract review is unchanged.
 
