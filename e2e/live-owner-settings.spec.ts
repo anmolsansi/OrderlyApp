@@ -14,7 +14,10 @@ test.beforeAll(async () => {
     import { createRoot } from 'react-dom/client';
     import { OwnerSettings } from '../app/components/OwnerSettings';
     import { StaffSessionController } from '../app/staff/_components/StaffSessionController';
-    createRoot(document.getElementById('root')).render(<StaffSessionController signIn={<p>Sign in</p>}><OwnerSettings restaurantId="r-demo"/></StaffSessionController>);
+    import { fixture } from './fixtures/staff-clerk-harness-sdk';
+    window.rs50Fixture=fixture;
+    const requestedRestaurant=new URLSearchParams(location.search).get('requested')??undefined;
+    createRoot(document.getElementById('root')).render(<StaffSessionController requestedRestaurant={requestedRestaurant} signIn={<p>Sign in</p>}><OwnerSettings restaurantId="r-demo"/></StaffSessionController>);
   `;
   const result = await build({
     configFile: false,
@@ -31,10 +34,10 @@ test.beforeAll(async () => {
 
 const settings = { id: 'r-demo', name: 'Synthetic Restaurant', brand_label: 'Synthetic Brand', is_open: false, ordering_enabled: false, timezone: 'Asia/Kolkata', version: 1, hours: [] };
 
-async function mount(page: Page, memberships: { restaurant_id: string; role: string; version: number }[]) {
-  await page.route('**/rs50-isolated', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><div id="root"></div></html>' }));
+async function mount(page: Page, memberships: { restaurant_id: string; role: string; version: number }[],requested?:string) {
+  await page.route('**/rs50-isolated*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><div id="root"></div></html>' }));
   await page.route('**/api/orderly/live/staff/memberships', route => route.fulfill({ json: { memberships } }));
-  await page.goto('/rs50-isolated');
+  await page.goto('/rs50-isolated'+(requested?'?requested='+encodeURIComponent(requested):''));
   await page.addScriptTag({ content: bundle });
 }
 
@@ -62,7 +65,7 @@ test('owner read uses fresh bearer and rejects a foreign response', async ({ pag
   await page.getByRole('button', { name: 'r-demo (Owner)' }).click();
   await expect(page.getByText('Invalid live service response')).toBeVisible();
   await expect(page.getByText('Synthetic Restaurant')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Retry' }).click();
+  await page.getByRole('region',{name:'Owner settings'}).getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByText('Synthetic Restaurant')).toBeVisible();
   expect(requests).toBe(2);
 });
@@ -208,5 +211,62 @@ test('uncertain settings action survives reload without storing draft or credent
   await expect(page.getByRole('button',{name:'Save settings'})).toBeDisabled();
   await page.getByRole('button',{name:'Check unresolved operation'}).click();
   await expect(page.getByText(/Original outcome unresolved/)).toBeVisible();
+  expect(writes).toBe(1);
+});
+
+test('direct settings route selects verified owner and denies foreign requested restaurant',async({page})=>{
+  let calls=0;
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',route=>{calls++;return route.fulfill({json:settings});});
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables',route=>route.fulfill({json:{tables:[]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members',route=>route.fulfill({json:{memberships:[]}}));
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}],'r-other');
+  await expect(page.getByText('Access denied to the requested restaurant settings.')).toBeVisible();
+  expect(calls).toBe(0);
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}],'r-demo');
+  await expect(page.getByRole('link',{name:'Settings'})).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('textbox',{name:'Restaurant name'})).toHaveValue(settings.name);
+  expect(calls).toBe(1);
+});
+
+test('self-revocation removes all owner controls and refreshes verified authority',async({page})=>{
+  let memberships=[{restaurant_id:'r-demo',role:'owner',version:1}];
+  const owner={restaurant_id:'r-demo',clerk_user_id:'user_sessionA',role:'owner',active:true,version:1};
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',route=>route.fulfill({json:settings}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables',route=>route.fulfill({json:{tables:[]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members',route=>route.fulfill({json:{memberships:[owner]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members/user_sessionA',route=>{
+    memberships=[];return route.fulfill({json:{...owner,active:false,version:2}});
+  });
+  await mount(page,memberships);
+  await page.route('**/api/orderly/live/staff/memberships',route=>route.fulfill({json:{memberships}}));
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  const form=page.getByRole('form',{name:'Edit member user_sessionA'});
+  await form.getByRole('checkbox',{name:'Active'}).uncheck();
+  await form.getByRole('checkbox',{name:/Confirm this membership/}).check();
+  await form.getByRole('button',{name:'Save member'}).click();
+  await expect(page.getByText('You have no active restaurant memberships.')).toBeVisible();
+  await expect(page.getByRole('textbox',{name:'Restaurant name'})).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Staff memberships'})).toHaveCount(0);
+});
+
+test('actor switch does not inherit another actor unresolved fence',async({page})=>{
+  let writes=0;
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:settings});
+    writes++;return route.fulfill({status:503,json:{error:{code:'storage_unavailable',message:'Unavailable',fields:[],request_id:'synthetic'}}});
+  });
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1},{restaurant_id:'r-other',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await page.getByRole('textbox',{name:'Restaurant name'}).fill('Pending');
+  await page.getByRole('button',{name:'Save settings'}).click();
+  await expect(page.getByText(/Save outcome uncertain/)).toBeVisible();
+  await page.getByRole('button',{name:'r-other (Owner)'}).click();
+  await page.getByRole('button',{name:'Discard changes and switch'}).click();
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await expect(page.getByRole('region',{name:'Unresolved owner action'})).toBeVisible();
+  await page.evaluate(()=>{(window as unknown as {rs50Fixture:{changeIdentity:()=>void}}).rs50Fixture.changeIdentity();});
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await expect(page.getByRole('button',{name:'Save settings'})).toBeEnabled();
+  await expect(page.getByRole('region',{name:'Unresolved owner action'})).toHaveCount(0);
   expect(writes).toBe(1);
 });

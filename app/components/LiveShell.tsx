@@ -25,7 +25,8 @@ export function LiveHeader({ title }: { title: string }) {
 /** Presentation only: role/restaurant must come from the verified session, never URL or storage.
  * Protected actions and reads still require fresh CON-08 access and backend authorization.
  */
-export function LiveShell({ restaurant, role, children, settingsRoute = false }: {
+export function LiveShell({ restaurant, role, children, settingsRoute = false, dirty = false }: {
+  dirty?:boolean;
   settingsRoute?: boolean;
   restaurant: string | null;
   role: Role | null;
@@ -42,10 +43,10 @@ export function LiveShell({ restaurant, role, children, settingsRoute = false }:
       </div>
     </section>;
   }
-  return <RoleWorkspace key={JSON.stringify([restaurant, role])} restaurant={restaurant} role={role} settingsRoute={settingsRoute}>{children}</RoleWorkspace>;
+  return <RoleWorkspace key={JSON.stringify([restaurant, role])} restaurant={restaurant} role={role} settingsRoute={settingsRoute} dirty={dirty}>{children}</RoleWorkspace>;
 }
 
-function RoleWorkspace({ restaurant, role, children, settingsRoute }: { restaurant: string; role: Role; children: ReactNode; settingsRoute:boolean }) {
+function RoleWorkspace({ restaurant, role, children, settingsRoute, dirty }: { dirty:boolean; restaurant: string; role: Role; children: ReactNode; settingsRoute:boolean }) {
   const id = useId();
   const links = role === 'guest' ? [] : destinations[role];
   const contentSection = settingsRoute && role === 'owner' ? 'Settings' : links[0];
@@ -60,7 +61,10 @@ function RoleWorkspace({ restaurant, role, children, settingsRoute }: { restaura
         aria-current={selected === section ? 'page' : undefined}
         onClick={event => {
           // Same-document destination; native keyboard activation remains available.
-          if (section === 'Settings' && !settingsRoute) return;
+          if (section === 'Settings' && !settingsRoute) {
+            if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && dirty && !window.confirm('Leave this workspace and discard unsaved drafts? Unresolved operations remain protected.')) event.preventDefault();
+            return;
+          }
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           event.preventDefault();
           setSelected(section);

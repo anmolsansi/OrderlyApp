@@ -19,6 +19,7 @@ type Props = {
   signIn: ReactNode;
   workspace: ReactNode;
   settingsRoute?: boolean;
+  requestedDenied?: boolean;
 };
 
 /**
@@ -28,7 +29,7 @@ export function StaffSelectionPanel(props: Props) {
   return <StaffSelectionPanelContent key={props.state.generation} {...props} />;
 }
 
-function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signedIn, signIn, workspace, settingsRoute }: Props) {
+function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signedIn, signIn, workspace, settingsRoute, requestedDenied }: Props) {
   const [pending, setPending] = useState<{ restaurantId: string; scopeKey: number } | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -83,6 +84,7 @@ function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signe
           </div>
         )}
         {state.view === 'denied' && <p role="status">Access denied. Contact your restaurant owner.</p>}
+        {requestedDenied && <p role="status">Access denied to the requested restaurant settings.</p>}
         {state.view === 'empty' && <p role="status">You have no active restaurant memberships. Contact your restaurant owner.</p>}
         {selecting && (
           <>
@@ -113,7 +115,7 @@ function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signe
       {state.view === 'workspace' && state.restaurantId !== null && state.activeRole !== null && (
         <div key={state.scopeKey}>
           <p role="status" aria-label="Selected restaurant workspace">{state.restaurantId} · {roleLabel[state.activeRole]}</p>
-          <LiveShell restaurant={state.restaurantId} role={state.activeRole} settingsRoute={settingsRoute}>{workspace}</LiveShell>
+          <LiveShell restaurant={state.restaurantId} role={state.activeRole} settingsRoute={settingsRoute} dirty={state.dirty}>{workspace}</LiveShell>
         </div>
       )}
     </section>

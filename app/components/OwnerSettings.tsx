@@ -35,7 +35,8 @@ function useOwnerRecovery(rid:string) {
   const [state,setState]=useState<{key:string;record:OwnerRecovery|null}|null>(null);
   const [failure,setFailure]=useState(false);
   const [message,setMessage]=useState('');
-  const [reviewed,setReviewed]=useState(false);
+  const [reviewed,setReviewed]=useState<string|null>(null);
+  const [refreshEpoch,setRefreshEpoch]=useState(0);
   const fence=useRef(false);
   const mounted=useRef(false);
   useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
@@ -58,7 +59,7 @@ function useOwnerRecovery(rid:string) {
       if(!beginOwnerRecovery(sessionStorage,state.key,record)) {
         setState({...state,record:readOwnerRecovery(sessionStorage,state.key)});return null;
       }
-      setState({...state,record});setReviewed(false);return record;
+      setState({...state,record});setReviewed(null);return record;
     } catch {if(mounted.current)setFailure(true);return null;}
     finally {fence.current=false;}
   }
@@ -66,7 +67,7 @@ function useOwnerRecovery(rid:string) {
     if(!state||!mounted.current) return false;
     try {
       if(!clearOwnerRecovery(sessionStorage,state.key,record.id)) {setFailure(true);return false;}
-      setState({...state,record:null});setReviewed(false);setMessage('');return true;
+      setState({...state,record:null});setReviewed(null);setMessage('');return true;
     } catch {setFailure(true);return false;}
   }
   async function check(record:OwnerRecovery) {
@@ -74,14 +75,18 @@ function useOwnerRecovery(rid:string) {
     // proves the old version cannot commit in future, not who performed a write.
     if(record.operation==='settings') {
       const result=await api.getSettings(rid,staff.getFreshAccess);
-      return result.ok && await recoveryHash(rid)===record.targetHash && result.data.version>record.expectedVersion;
+      if(!result.ok && ['staff_auth_required','permission_denied'].includes(result.error.code)){staff.invalidateAccess();return null;}
+      if(!result.ok || await recoveryHash(rid)!==record.targetHash || result.data.version<=record.expectedVersion)return null;
+      const v=result.data;
+      return 'Settings version '+v.version+' · '+v.name+' · '+v.brandLabel+' · '+(v.isOpen?'Open':'Closed')+' · Hours: '+(v.hours.map(h=>days[h.day-1]+' '+clock(h.opensMinute)+'–'+clock(h.closesMinute)).join(', ')||'None');
     }
     const result=record.operation==='table'?await api.getTables(rid,staff.getFreshAccess):await api.getMembers(rid,staff.getFreshAccess);
-    if(!result.ok) return false;
+    if(!result.ok){if(['staff_auth_required','permission_denied'].includes(result.error.code))staff.invalidateAccess();return null;}
     for(const row of result.data) {
-      if(await recoveryHash('id' in row?row.id:row.subject)===record.targetHash) return row.version>record.expectedVersion;
+      if(await recoveryHash('id' in row?row.id:row.subject)===record.targetHash && row.version>record.expectedVersion)
+        return ('id' in row?'Table '+row.label:'Member '+row.subject)+' · Version '+row.version+' · '+(row.active?'Active':'Inactive')+('role' in row?' · '+row.role:'');
     }
-    return false;
+    return null;
   }
   async function review(acknowledge=false) {
     if(!state?.record||fence.current||failure) return;
@@ -89,14 +94,14 @@ function useOwnerRecovery(rid:string) {
     try {
       const safe=await check(state.record);
       if(!mounted.current) return;
-      if(!safe) {setReviewed(false);setMessage('Original outcome unresolved. No conflicting save is permitted. Manual provider review is required.');return;}
-      if(acknowledge && reviewed) {
-        if(finish(state.record)) setMessage('Original outcome unproven; newer server version prevents the old write. Review current values before saving.');
-      } else {setReviewed(true);setMessage('Requires manual review: a newer version prevents the old write, but does not prove its outcome. Review provider values before releasing the fence.');}
+      if(!safe) {setReviewed(null);setMessage('Original outcome unresolved. No conflicting save is permitted. Manual provider review is required.');return;}
+      if(acknowledge && reviewed===safe) {
+        if(finish(state.record)) {setRefreshEpoch(n=>n+1);setMessage('Original outcome unproven; newer server version prevents the old write. Review current values before saving.');}
+      } else {setReviewed(safe);setMessage('Requires manual review: a newer version prevents the old write, but does not prove its outcome. Review provider values before releasing the fence.');}
     } catch {if(mounted.current)setMessage('Unable to verify the original operation. No conflicting save is permitted.');}
     finally {fence.current=false;}
   }
-  return {blocked:!state||failure||!!state.record,record:state?.record??null,begin,finish,review,reviewed,message,failure};
+  return {refreshEpoch,blocked:!state||failure||!!state.record,record:state?.record??null,begin,finish,review,reviewed,message,failure};
 }
 type RecoveryFence=ReturnType<typeof useOwnerRecovery>;
 function OwnerWorkspace({restaurantId}:{restaurantId:string}) {
@@ -111,7 +116,7 @@ function OwnerWorkspace({restaurantId}:{restaurantId:string}) {
     {recovery.failure && <p role="alert">Recovery storage unavailable. Writes disabled.</p>}
     {recovery.record && <section aria-label="Unresolved owner action"><p role="status">An owner action is unresolved or in progress. Conflicting writes are blocked.</p>
       <button type="button" className="live-primary-action" onClick={()=>void recovery.review()}>Check unresolved operation</button>
-      {recovery.reviewed && <button type="button" className="live-primary-action" onClick={()=>void recovery.review(true)}>Acknowledge manual review</button>}
+      {recovery.reviewed && <><p>{recovery.reviewed}</p><button type="button" className="live-primary-action" onClick={()=>void recovery.review(true)}>Acknowledge manual review</button></>}
     </section>}
     {recovery.message && <p role="status">{recovery.message}</p>}
     <SettingsRead restaurantId={restaurantId} getFreshAccess={access.getFreshAccess} fence={recovery} markDirty={value=>markDirty('settings',value)}/>
@@ -122,29 +127,34 @@ function OwnerWorkspace({restaurantId}:{restaurantId:string}) {
 }
 
 function SettingsRead({ restaurantId, getFreshAccess, fence, markDirty }: { markDirty:(dirty:boolean)=>void; fence:RecoveryFence; restaurantId: string; getFreshAccess: NonNullable<ReturnType<typeof useStaffAccess>>['getFreshAccess'] }) {
+  const staff=useStaffAccess()!;
+  const invalidateRef=useRef(staff.invalidateAccess);
+  useLayoutEffect(()=>{invalidateRef.current=staff.invalidateAccess;},[staff.invalidateAccess]);
   const accessRef = useRef(getFreshAccess);
   useLayoutEffect(() => { accessRef.current = getFreshAccess; }, [getFreshAccess]);
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ attempt: number; value: Result<LiveSettings> } | null>(null);
+  const [result, setResult] = useState<{ attempt: number; epoch:number; value: Result<LiveSettings> } | null>(null);
+  const [lastGood,setLastGood]=useState<LiveSettings|null>(null);
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
       try {
         const value = await api.getSettings(restaurantId, () => accessRef.current(), controller.signal);
-        if (!controller.signal.aborted) setResult({ attempt, value });
+        if (!controller.signal.aborted) {setResult({ attempt, epoch:fence.refreshEpoch, value });if(value.ok)setLastGood(value.data);else if(['staff_auth_required','permission_denied'].includes(value.error.code)){setLastGood(null);invalidateRef.current();}}
       } catch {
-        if (!controller.signal.aborted) setResult({ attempt, value: { ok: false, error: { code: 'invalid_request', message: 'Unable to load restaurant settings.', fields: [], kind: 'definitive' } } });
+        if (!controller.signal.aborted) setResult({ attempt, epoch:fence.refreshEpoch, value: { ok: false, error: { code: 'invalid_request', message: 'Unable to load restaurant settings.', fields: [], kind: 'definitive' } } });
       }
     })();
     return () => controller.abort();
-  }, [restaurantId, attempt]);
+  }, [restaurantId, attempt, fence.refreshEpoch]);
 
-  const value = result?.attempt === attempt ? result.value : null;
+  const value = result?.attempt === attempt && result.epoch===fence.refreshEpoch ? result.value : null;
   return <section aria-labelledby="owner-settings-heading">
     <h2 id="owner-settings-heading">Owner settings</h2>
-    {value === null ? <LiveFeedback status="loading" message="Loading restaurant settings…" /> : !value.ok ?
-      <LiveFeedback status="unavailable" message={value.error.message} onRetry={() => setAttempt(a => a + 1)} /> :
-      <SettingsForm initial={value.data} fence={fence} markDirty={markDirty} />}
+    {value === null && <LiveFeedback status="loading" message="Loading restaurant settings…" />}
+    {value && !value.ok && <LiveFeedback status="unavailable" message={value.error.message} onRetry={() => setAttempt(a => a + 1)} />}
+    {lastGood && <SettingsForm initial={lastGood} fence={fence} markDirty={markDirty} readUnavailable={!value?.ok} />}
+    {value?.ok && <button type="button" className="live-primary-action" disabled={fence.blocked} onClick={()=>setAttempt(a=>a+1)}>Refresh settings</button>}
   </section>;
 }
 
@@ -187,7 +197,7 @@ function fieldId(field: string, hourCount: number) {
   if (hour && Number(hour[1]) < hourCount) return `rs50-${({ day: 'day', opens_minute: 'open', closes_minute: 'close' })[hour[2] as 'day' | 'opens_minute' | 'closes_minute']}-${hour[1]}`;
   return field === 'hours' || field.startsWith('hours.') ? (hourCount > 0 ? 'rs50-open-0' : 'rs50-add-hour') : '';
 }
-function SettingsForm({ initial, fence, markDirty }: { initial: LiveSettings; fence:RecoveryFence; markDirty:(dirty:boolean)=>void }) {
+function SettingsForm({ initial, fence, markDirty, readUnavailable }: { readUnavailable:boolean;initial: LiveSettings; fence:RecoveryFence; markDirty:(dirty:boolean)=>void }) {
   const staff = useStaffAccess();
   const [server, setServer] = useState(initial);
   const [draft, setDraft] = useState(() => toDraft(initial));
@@ -198,13 +208,14 @@ function SettingsForm({ initial, fence, markDirty }: { initial: LiveSettings; fe
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [submitted, setSubmitted] = useState(false);
   const [errorEpoch, setErrorEpoch] = useState(0);
+  const stale=initial.version>server.version;
   const busy = useRef(false);
   const lifecycle = useRef<AbortController | null>(null);
   useLayoutEffect(() => { const controller = new AbortController(); lifecycle.current = controller; return () => controller.abort(); }, []);
   function change(next: Draft) { setDraft(next); markDirty(true); setSubmitted(false); setErrors([]); setStatus(''); }
   function updateHour(index: number, value: HoursDraft) { change({ ...draft, hours: draft.hours.map((h, i) => i === index ? value : h) }); }
   async function save() {
-    if (!staff || busy.current || recovery !== 'none' || denied || fence.blocked) return;
+    if (!staff || busy.current || recovery !== 'none' || denied || fence.blocked || stale || readUnavailable) return;
     setSubmitted(false); setStatus('');
     const visibleErrors = validate(draft);
     if (visibleErrors.length) { setErrors(visibleErrors); setErrorEpoch(n => n + 1); setSubmitted(true); return; }
@@ -226,7 +237,7 @@ function SettingsForm({ initial, fence, markDirty }: { initial: LiveSettings; fe
       else if (result.error.kind === 'uncertain') { setRecovery('uncertain'); setStatus('Save outcome uncertain. Check the latest server state before making another change.'); }
       else if (!fence.finish(marker)) {setRecovery('uncertain');setStatus('Recovery record requires review.');}
       else if (result.error.code === 'version_conflict') { setRecovery('conflict'); setStatus('Settings changed since review. Your draft is preserved. Review the latest server state.'); }
-      else if (['staff_auth_required', 'permission_denied'].includes(result.error.code)) { setDenied(true); }
+      else if (['staff_auth_required', 'permission_denied'].includes(result.error.code)) { setDenied(true);staff.invalidateAccess(); }
       else { setErrors(result.error.fields.length ? result.error.fields.map(field => ({ field_id: fieldId(field, draft.hours.length), message: result.error.message })) : [{ field_id: '', message: result.error.message }]); setErrorEpoch(n => n + 1); setSubmitted(true); }
     } catch { if (!signal.aborted) { setRecovery('uncertain'); setStatus('Unable to confirm save. Check the latest server state.'); } }
     finally { busy.current = false; if (!signal.aborted) setPending(false); }
@@ -239,7 +250,7 @@ function SettingsForm({ initial, fence, markDirty }: { initial: LiveSettings; fe
     try {
       const result = await api.getSettings(server.id, staff.getFreshAccess, signal);
       if (signal.aborted) return;
-      if (!result.ok) { if (['staff_auth_required', 'permission_denied'].includes(result.error.code)) setDenied(true); else setStatus(result.error.message); return; }
+      if (!result.ok) { if (['staff_auth_required', 'permission_denied'].includes(result.error.code)) {setDenied(true);staff.invalidateAccess();} else setStatus(result.error.message); return; }
       if (result.data.version < server.version || (recovery === 'uncertain' && result.data.version === server.version)) { setStatus('The original outcome is still uncertain. No new save is permitted.'); return; }
       setServer(result.data); setRecovery('review'); setStatus('Latest settings loaded. Compare them with your preserved draft before saving.');
     } catch { if (!signal.aborted) setStatus('Unable to check latest settings. Try again.'); }
@@ -267,8 +278,8 @@ function SettingsForm({ initial, fence, markDirty }: { initial: LiveSettings; fe
       </fieldset>
       <p role="status">{status}</p>
       {recovery === 'review' && <section aria-label="Latest server settings"><h3>Latest server version {server.version}</h3><p>{server.name} · {server.brandLabel} · {server.isOpen ? 'Open' : 'Closed'}</p><ul>{server.hours.map((h, i) => <li key={i}>{days[h.day - 1]} {clock(h.opensMinute)}–{clock(h.closesMinute)}</li>)}</ul><button className="live-primary-action" type="button" onClick={() => { setRecovery('none'); setStatus('Draft ready for review. Save explicitly to apply it.'); }}>Keep draft and review</button></section>}
-      {(recovery === 'conflict' || recovery === 'uncertain') && <button type="button" className="live-primary-action" disabled={pending} onClick={() => void review()}>Check latest settings</button>}
-      <LiveSaveButton pending={pending} uncertain={recovery === 'uncertain'} disabled={recovery !== 'none' || fence.blocked}>Save settings</LiveSaveButton>
+      {(recovery === 'conflict' || recovery === 'uncertain' || stale) && <button type="button" className="live-primary-action" disabled={pending} onClick={() => void review()}>Check latest settings</button>}
+      <LiveSaveButton pending={pending} uncertain={recovery === 'uncertain'} disabled={recovery !== 'none' || fence.blocked || stale || readUnavailable}>Save settings</LiveSaveButton>
     </form>
   </>;
 }
@@ -280,6 +291,8 @@ type DirtyMarker=(id:string,dirty:boolean)=>void;
 const entityTarget=(row:Entity)=>'id' in row?row.id:row.subject;
 function OwnerEntitySection({rid,operation,fence,markDirty}:{rid:string;operation:EntityOperation;fence:RecoveryFence;markDirty:DirtyMarker}) {
   const staff=useStaffAccess()!;
+  const invalidateRef=useRef(staff.invalidateAccess);
+  useLayoutEffect(()=>{invalidateRef.current=staff.invalidateAccess;},[staff.invalidateAccess]);
   const accessRef=useRef(staff.getFreshAccess);
   useLayoutEffect(()=>{accessRef.current=staff.getFreshAccess;},[staff.getFreshAccess]);
   const [attempt,setAttempt]=useState(0);
@@ -288,17 +301,18 @@ function OwnerEntitySection({rid,operation,fence,markDirty}:{rid:string;operatio
   const [createKey,setCreateKey]=useState(0);
   const [denied,setDenied]=useState(false);
   const [loading,setLoading]=useState(true);
+  const [loadedEpoch,setLoadedEpoch]=useState(-1);
   useEffect(()=>{
     const controller=new AbortController();
     const get=operation==='table'?api.getTables:api.getMembers;
     void get(rid,()=>accessRef.current(),controller.signal).then(result=>{
       if(controller.signal.aborted)return;
-      setLoading(false);
+      setLoading(false);setLoadedEpoch(fence.refreshEpoch);
       if(result.ok){setRows(result.data);setError('');}
-      else {setError(result.error.message);if(['staff_auth_required','permission_denied'].includes(result.error.code)){setDenied(true);setRows(null);}}
+      else {setError(result.error.message);if(['staff_auth_required','permission_denied'].includes(result.error.code)){setDenied(true);setRows(null);invalidateRef.current();}}
     }).catch(()=>{if(!controller.signal.aborted){setLoading(false);setError('Unable to load records.');}});
     return()=>controller.abort();
-  },[rid,operation,attempt]);
+  },[rid,operation,attempt,fence.refreshEpoch]);
   function update(row:Entity,created:boolean) {
     setRows(current=>[...(current??[]).filter(old=>entityTarget(old)!==entityTarget(row)),row]);
     if(created)setCreateKey(n=>n+1);
@@ -312,8 +326,8 @@ function OwnerEntitySection({rid,operation,fence,markDirty}:{rid:string;operatio
     {rows && !denied && <>
       <button type="button" className="live-primary-action" disabled={fence.blocked||loading} onClick={()=>{setLoading(true);setAttempt(a=>a+1);}}>Refresh {title.toLowerCase()}</button>
       {rows.length===0 && <p>No {title.toLowerCase()} yet.</p>}
-      {rows.map(row=><EntityEditor key={entityTarget(row)} rid={rid} operation={operation} initial={row} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error}/>)}
-      <EntityEditor key={'new-'+createKey} rid={rid} operation={operation} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error}/>
+      {rows.map(row=><EntityEditor key={entityTarget(row)} rid={rid} operation={operation} initial={row} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error||loadedEpoch!==fence.refreshEpoch}/>)}
+      <EntityEditor key={'new-'+createKey} rid={rid} operation={operation} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error||loadedEpoch!==fence.refreshEpoch}/>
     </>}
   </section>;
 }
@@ -327,6 +341,7 @@ function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavail
   const [confirmed,setConfirmed]=useState(false);
   const [pending,setPending]=useState(false);
   const [review,setReview]=useState(false);
+  const [reviewRow,setReviewRow]=useState<Entity|null>(null);
   const [status,setStatus]=useState('');
   const [denied,setDenied]=useState(false);
   const [errors,setErrors]=useState<FieldError[]>([]);
@@ -365,10 +380,11 @@ function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavail
         setBase(row);setConfirmed(false);markDirty(prefix,false);setStatus('Saved.');
         if('label' in row)setLabel(row.label);
         onSaved(row,!base);
+        if('subject' in row&&row.subject===staff.actorId&&(!row.active||row.role!=='owner'))staff.invalidateAccess();
       } else if(result.error.kind==='uncertain') {setReview(true);setStatus('Save outcome uncertain. Check the unresolved operation.');}
       else if(!fence.finish(marker)){setReview(true);setStatus('Recovery record requires review.');}
       else if(result.error.code==='version_conflict'){setReview(true);setStatus('Changed since review. Check current server values; your draft is preserved.');}
-      else if(['staff_auth_required','permission_denied'].includes(result.error.code)){setDenied(true);}
+      else if(['staff_auth_required','permission_denied'].includes(result.error.code)){setDenied(true);staff.invalidateAccess();}
       else reject(operation==='table'?prefix+'-label':prefix+'-subject',result.error.code==='last_owner'?'At least one active owner is required.':result.error.code==='label_conflict'?'Table label already exists.':result.error.code==='not_found'?'Verified subject or target not found.':result.error.message);
     }catch{if(!signal.aborted){setReview(true);setStatus('Unable to confirm save. Check the unresolved operation.');}}
     finally{busy.current=false;if(!signal.aborted)setPending(false);}
@@ -380,8 +396,8 @@ function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavail
     try {
       const result=operation==='table'?await api.getTable(rid,target,staff.getFreshAccess,signal):await api.getMember(rid,target,staff.getFreshAccess,signal);
       if(signal.aborted)return;
-      if(result.ok&&(base?.version??0)<=result.data.version){setBase(result.data);setReview(false);setConfirmed(false);setStatus('Current server version loaded; compare with your draft before saving.');}
-      else setStatus('Unable to confirm current server version. No save permitted.');
+      if(result.ok&&(base?.version??0)<=result.data.version){setReviewRow(result.data);setReview(true);setConfirmed(false);setStatus('Current server version loaded; compare with your draft before saving.');}
+      else {if(!result.ok&&['staff_auth_required','permission_denied'].includes(result.error.code))staff.invalidateAccess();setStatus('Unable to confirm current server version. No save permitted.');}
     }catch{if(!signal.aborted)setStatus('Unable to review current server values.');}
     finally{busy.current=false;if(!signal.aborted)setPending(false);}
   }
@@ -402,6 +418,7 @@ function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavail
     </fieldset>
     {base&&'url' in base&&<><p style={{overflowWrap:'anywhere'}}>Table link: {base.url}</p><button type="button" className="live-primary-action" onClick={()=>void navigator.clipboard.writeText(new URL(base.url,location.origin).href).then(()=>setStatus('Table link copied.'),()=>setStatus('Unable to copy automatically. Select the displayed URL.'))}>Copy table link</button></>}
     <p role="status">{status}</p>
+    {reviewRow&&<section aria-label='Current server record'><p>Version {reviewRow.version} · {'label' in reviewRow?reviewRow.label:reviewRow.role} · {reviewRow.active?'Active':'Inactive'}</p><button type='button' className='live-primary-action' disabled={fence.blocked||pending} onClick={()=>{setBase(reviewRow);setReviewRow(null);setReview(false);setStatus('Draft retained. Save explicitly to apply changes.');}}>Keep draft after review</button></section>}
     {(review||stale)&&<button type="button" className="live-primary-action" disabled={fence.blocked||pending} onClick={()=>void refresh()}>Review latest {operation}</button>}
     <LiveSaveButton pending={pending} disabled={fence.blocked||review||stale||listUnavailable}>{base?'Save '+operation:isTable?'Create table':'Add member'}</LiveSaveButton>
   </form>;

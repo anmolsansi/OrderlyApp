@@ -219,3 +219,10 @@ describe('RS-50 owner operations',()=>{
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
+
+it('RS-50 create/update acknowledgement must have exact HTTP success status',async()=>{
+  const send=transport().mockResolvedValue(response(wire('CON-12-2').response,200));
+  expect(await createLiveApi(send).updateTable(rid,tableId!,access(),{expectedVersion:0,label:'T1',active:true})).toMatchObject({ok:false,error:{kind:'uncertain'}});
+  send.mockResolvedValue(response(wire('CON-12-2').response,201));
+  expect(await createLiveApi(send).updateTable(rid,tableId!,access(),{expectedVersion:1,label:'T1',active:true})).toMatchObject({ok:false,error:{kind:'uncertain'}});
+});

@@ -221,7 +221,7 @@ export function readOwnerRecovery(storage:Pick<Storage,'getItem'>,key:string):Ow
   const value:unknown=JSON.parse(raw);
   if(!record(value)||!exactKeys(value,['id','operation','targetHash','expectedVersion'])||
     typeof value.id!=='string'||! /^[a-f0-9-]{36}$/.test(value.id)||
-    !['settings','table','member'].includes(String(value.operation))||
+    typeof value.operation!=='string'||!['settings','table','member'].includes(value.operation)||
     typeof value.targetHash!=='string'||!/^[a-f0-9]{64}$/.test(value.targetHash)||
     typeof value.expectedVersion!=='number'||!Number.isSafeInteger(value.expectedVersion)||value.expectedVersion<0) throw new Error('Invalid recovery record');
   return value as OwnerRecovery;

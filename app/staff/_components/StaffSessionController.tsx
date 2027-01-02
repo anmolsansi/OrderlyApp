@@ -24,6 +24,7 @@ const StaffAccessContext = createContext<{
   getFreshAccess: () => Promise<{ token: string; restaurantId: string; signal: AbortSignal } | null>;
   setDraftDirty: (dirty: boolean) => void;
   actorId: string;
+  invalidateAccess:()=>void;
 } | null>(null);
 
 export function useStaffSession(): StaffSession {
@@ -151,14 +152,14 @@ function StaffSelection({ getToken, onSignOut, children, actorId, requestedResta
 }) {
   const [attempt, setAttempt] = useState(0);
   return (
-    <StaffMembershipLoad key={attempt} getToken={getToken} actorId={actorId} requestedRestaurant={requestedRestaurant} onSignOut={onSignOut} onRetry={() => setAttempt((value) => value + 1)}>
+    <StaffMembershipLoad key={attempt} getToken={getToken} actorId={actorId} requestedRestaurant={requestedRestaurant} autoSelectRequested={attempt===0} onSignOut={onSignOut} onRetry={() => setAttempt((value) => value + 1)}>
       {children}
     </StaffMembershipLoad>
   );
 }
 
-function StaffMembershipLoad({ getToken, onSignOut, onRetry, children, actorId, requestedRestaurant }: {
-  actorId: string; requestedRestaurant?: string;
+function StaffMembershipLoad({ getToken, onSignOut, onRetry, children, actorId, requestedRestaurant, autoSelectRequested }: {
+  actorId: string; requestedRestaurant?: string;autoSelectRequested:boolean;
   getToken: TokenLoader;
   onSignOut: () => void;
   onRetry: () => void;
@@ -176,11 +177,11 @@ function StaffMembershipLoad({ getToken, onSignOut, onRetry, children, actorId, 
       if (controller.signal.aborted) return;
       setState((current) => {
         const loaded=applyStaffSelectionLoad(current, completed ?? failStaffMemberships(initial, initial.generation, 'unavailable'));
-        return requestedRestaurant && loaded.view==='choose' ? chooseStaffRestaurant(loaded,requestedRestaurant) : loaded;
+        return autoSelectRequested && requestedRestaurant && loaded.view==='choose' ? chooseStaffRestaurant(loaded,requestedRestaurant) : loaded;
       });
     });
     return () => controller.abort();
-  }, [initial, requestedRestaurant]);
+  }, [initial, requestedRestaurant, autoSelectRequested]);
 
   const session = projectStaffSelection(state);
   return (
@@ -194,9 +195,10 @@ function StaffMembershipLoad({ getToken, onSignOut, onRetry, children, actorId, 
           else setState(next);
         }}
         settingsRoute={requestedRestaurant!==undefined}
+        requestedDenied={requestedRestaurant!==undefined && ['choose','empty','workspace'].includes(state.view) && !state.memberships.some(row=>row.restaurant_id===requestedRestaurant&&row.role==='owner')}
         onRetry={onRetry} onSignOut={onSignOut} signedIn signIn={null}
         workspace={session.status === 'ready' ? (
-          <StaffWorkspace restaurantId={session.restaurantId} actorId={actorId} getToken={getToken}
+          <StaffWorkspace restaurantId={session.restaurantId} actorId={actorId} getToken={getToken} onInvalidate={onRetry}
             setDraftDirty={(dirty) => setState((current) => setStaffDraftDirty(current, state.scopeKey, dirty))}>
             {children}
           </StaffWorkspace>
@@ -206,8 +208,8 @@ function StaffMembershipLoad({ getToken, onSignOut, onRetry, children, actorId, 
   );
 }
 
-function StaffWorkspace({ restaurantId, getToken, setDraftDirty, children, actorId }: {
-  actorId: string;
+function StaffWorkspace({ restaurantId, getToken, setDraftDirty, children, actorId, onInvalidate }: {
+  actorId: string;onInvalidate:()=>void;
   restaurantId: string;
   getToken: TokenLoader;
   setDraftDirty: (dirty: boolean) => void;
@@ -230,5 +232,5 @@ function StaffWorkspace({ restaurantId, getToken, setDraftDirty, children, actor
     return token && !signal.aborted ? { token, restaurantId, signal } : null;
   }
 
-  return <StaffAccessContext.Provider value={{ getFreshAccess, setDraftDirty, actorId }}>{children}</StaffAccessContext.Provider>;
+  return <StaffAccessContext.Provider value={{ getFreshAccess, setDraftDirty, actorId, invalidateAccess:()=>{scope.current?.abort();onInvalidate();} }}>{children}</StaffAccessContext.Provider>;
 }
