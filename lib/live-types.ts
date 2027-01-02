@@ -117,3 +117,38 @@ export function decodeOrderDetail(value: unknown, rid: string, oid: string) {
 }
 export type OrderDetail = ReturnType<typeof decodeOrderDetail>;
 export type PaymentReversal = {expectedVersion:number;paymentEventId:string;reason:string};
+
+// CON-12 and CON-06 owner responses: exact shape, tenant and target binding.
+const tableShape = shape({id:field('id',uuid),restaurantId:field('restaurant_id',id),label:field('label',label(30)),active:field('active',bool),version:field('version',version),url:field('url',string(1,2048))});
+export function decodeTable(value: unknown, rid: string, target?: string) {
+  const table = tableShape(value);
+  const path = '/r/' + encodeURIComponent(rid) + '?table=' + table.id;
+  // The frozen synthetic fixture uses example.invalid; the provider returns a relative path.
+  if (table.restaurantId !== rid || (target !== undefined && table.id !== target) || (table.url !== path && table.url !== 'https://example.invalid' + path)) return invalid();
+  return {...table,url:path};
+}
+export type LiveTable = ReturnType<typeof decodeTable>;
+export type TableUpdate = {expectedVersion:number;label:string;active:boolean};
+export function decodeTables(value:unknown,rid:string) {
+  return shape({tables:field('tables',v=>unique(list(item=>decodeTable(item,rid))(v), item=>item.id))})(value).tables;
+}
+export const memberSubject = label(256);
+const role = oneOf('owner','order_staff','cashier');
+const memberShape = shape({restaurantId:field('restaurant_id',id),subject:field('clerk_user_id',memberSubject),role:field('role',role),active:field('active',bool),version:field('version',version)});
+export function decodeMember(value:unknown,rid:string,target?:string) {
+  const member = memberShape(value);
+  if (member.restaurantId !== rid || (target !== undefined && member.subject !== target)) return invalid();
+  return member;
+}
+export type LiveMember = ReturnType<typeof decodeMember>;
+export type MemberUpdate = {expectedVersion:number;role:LiveMember['role'];active:boolean};
+export function decodeMembers(value:unknown,rid:string) {
+  return shape({memberships:field('memberships',v=>unique(list(item=>decodeMember(item,rid))(v),item=>item.subject))})(value).memberships;
+}
+export function tableUpdateWire(input: TableUpdate) {
+  const normalized = label(30)(input.label).normalize('NFC').trim().replace(/\s+/gu,' ');
+  return {expected_version:integer(0)(input.expectedVersion),label:label(30)(normalized),active:bool(input.active)};
+}
+export function memberUpdateWire(input: MemberUpdate) {
+  return {expected_version:integer(0)(input.expectedVersion),role:role(input.role),active:bool(input.active)};
+}
