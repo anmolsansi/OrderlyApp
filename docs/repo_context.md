@@ -335,3 +335,8 @@ Staff principal contains only the verified Clerk subject, with fresh DB role che
 ## RS-13 scoped public catalog — 2027-01-02
 
 `backend/app/live_catalog.py` and `backend/app/live_routes.py` implement CON-13 at `d470265a50eca28242c0eab921e1d21b1bd83007` (PR #117); mounted separately in main.py. Read-only REPEATABLE READ, actual restricted login, scoped indexed live_menu_items, strict CON-10 DTO and CON-09 hours. Operator JSON `ORDERLY_LIVE_DISCOVERABLE_RESTAURANTS` defaults deny; synthetic rows constrained to verified signed active guest owner. Live flag default off unchanged. [Acceptance and handoff](qa/rs13-execution-and-handoff.md); CON-13 NOT FROZEN, future consumer and hosted operation gated.
+
+
+### RS-16 promotion provider
+
+`backend/app/live_promotions.py`, restricted staff routes and migration `012_live_promotions.sql` implement owner-only CON-16 offer rules, version/counter integrity, bounded cursor and minimal atomic edit audit. Implementation merged and technically verified at `178f6f40094be1d3564140e35fb86c3ae0aaedd7` ([PR #121](https://github.com/anmolsansi/OrderlyApp/pull/121), [integrated CI 53270225818](https://github.com/anmolsansi/OrderlyApp/actions/runs/53270225818) 7/7); scoped provider acceptance BLOCKED on the missing exact-head Graphify verdict; CON-16 NOT FROZEN; downstream runtime dispatch not authorized. [Evidence and downstream requirements](qa/rs16-execution-and-handoff.md). No redemption execution or hosted grant/activation.

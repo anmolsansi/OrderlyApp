@@ -518,7 +518,8 @@ Snapshot JSON is strictly validated, containing campaign version/channel/content
 
 ##### CON-16 — Store owner-defined public promotion rules
 
-- **Provider / source-of-truth owner:** RS-16 (promotions); source: **CREATE** `backend/migrations/010_live_promotions.sql`.
+- **Provider / source-of-truth owner:** RS-16 (promotions); source: **CREATE** `backend/migrations/012_live_promotions.sql`.
+- **Provider evidence:** PR #121 merged at `178f6f40094be1d3564140e35fb86c3ae0aaedd7`; integrated CI 53270225818 passed 7/7. Scoped provider acceptance remains blocked on the exact-head Graphify review, which was not run before merge. CON-16 is NOT FROZEN; see [RS-16 evidence and downstream requirements](../qa/rs16-execution-and-handoff.md).
 - **Consumers:** RS-17, RS-24, RS-27, RS-28, RS-66.
 - **Type:** schema/API/function/config boundary as specified below.
 - **Inputs / outputs / constraints:** CON-16: DB-D promotions; owner GET/PUT /v1/live/staff/restaurants/{rid}/offers/{id}. PUT {expected_version,code,starts_at,ends_at,min_subtotal_minor,percent_bps,max_discount_minor,max_redemptions,active}->Offer. GET .../offers returns {offers:Offer[]} sorted by starts_at descending then ID; bounded to 100 with opaque next_cursor or null and limit1–100 default50. PUT creates with expected_version=0 (201), edits require current version (200). Code normalized uppercase ASCII [A-Z0-9-]{3,32}; percent1–10000 basis points; dates UTC start<end; positive cap and max_redemptions. One rule per restaurant/code; public transferable code.
