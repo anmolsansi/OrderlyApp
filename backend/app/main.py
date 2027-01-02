@@ -63,6 +63,7 @@ from .redis_store import redis_client, redis_url
 from .staff_identity import StaffIdentityError
 from .staff_memberships import MembershipError
 from .staff_routes import router as staff_router
+from .live_routes import router as catalog_router
 from .store import (
     InvalidReceiptCursorError,
     ReceiptStorageUnavailableError,
@@ -129,7 +130,9 @@ async def request_id_middleware(request: Request, call_next):
     request.state.request_id = uuid4().hex
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
-    if request.url.path.startswith("/v1/live/staff/"):
+    if request.url.path.startswith("/v1/live/staff/") or (
+        request.url.path.startswith("/v1/live/restaurants/") and request.url.path.endswith("/menu")
+    ):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -264,6 +267,7 @@ def staff_exception_handler(request: Request, exc: StaffIdentityError | Membersh
 
 
 app.include_router(staff_router)
+app.include_router(catalog_router)
 
 
 @app.exception_handler(IdentityError)
