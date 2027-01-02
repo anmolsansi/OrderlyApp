@@ -38,6 +38,8 @@ RS-01 freezes the reviewed synthetic shapes that can be implemented. It does not
 
 ## 2. How to complete one ticket
 
+The owner-approved [engineering review governance](review-governance.md) applies to all current and future tickets. Complete self-review, independent engineering review and applicable independent security review, exact-revision CI and integrated verification. Historical Graphify references are not active tool or merge requirements.
+
 ```mermaid
 flowchart TD
     A["Pick one ticket"] --> B{"Dependencies and owned files ready?"}
