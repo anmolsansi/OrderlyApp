@@ -330,3 +330,8 @@ Staff principal contains only the verified Clerk subject, with fresh DB role che
 ## RS-40 shared role shell and feedback — 2027-01-02
 
 `app/components/LiveShell.tsx` and `FormErrors.tsx` implement CON-40 at `3ba5cfd533b23258456b866d860973d10f785975` (PR #115); selected workspace uses existing CON-08 membership and scope boundary, theme reused from CON-39. [Scoped acceptance evidence](qa/rs40-execution-and-handoff.md). No authorization or live provider behavior changed. CON-40 NOT FROZEN; future consumers and hosted operation remain gated.
+
+
+## RS-13 scoped public catalog — 2027-01-02
+
+`backend/app/live_catalog.py` and `backend/app/live_routes.py` implement CON-13 at `d470265a50eca28242c0eab921e1d21b1bd83007` (PR #117); mounted separately in main.py. Read-only REPEATABLE READ, actual restricted login, scoped indexed live_menu_items, strict CON-10 DTO and CON-09 hours. Operator JSON `ORDERLY_LIVE_DISCOVERABLE_RESTAURANTS` defaults deny; synthetic rows constrained to verified signed active guest owner. Live flag default off unchanged. [Acceptance and handoff](qa/rs13-execution-and-handoff.md); CON-13 NOT FROZEN, future consumer and hosted operation gated.

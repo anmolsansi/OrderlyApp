@@ -724,11 +724,13 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-06, RS-10, RS-12
 
-- [ ] **RS-13.01** — Mount live guest router separately from staff routes.
-- [ ] **RS-13.02** — Build canonical catalog scoped to one restaurant; include unavailable rows for basket reconciliation.
-- [ ] **RS-13.03** — Return404 for absent/disabled-discovery tenant and503 storage_unavailable on DB failure; never fixture fallback.
-- [ ] **RS-13.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
-- [ ] **RS-13.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
+**Scoped synthetic provider acceptance:** [PR #117](https://github.com/anmolsansi/OrderlyApp/pull/117) integrated `d470265a50eca28242c0eab921e1d21b1bd83007`, [CI 53260661488](https://github.com/anmolsansi/OrderlyApp/actions/runs/53260661488) 7/7; [execution and handoff](qa/rs13-execution-and-handoff.md). CON-13 NOT FROZEN, no downstream or hosted release.
+
+- [x] **RS-13.01** — Mount live guest router separately from staff routes.
+- [x] **RS-13.02** — Build canonical catalog scoped to one restaurant; include unavailable rows for basket reconciliation.
+- [x] **RS-13.03** — Return404 for absent/disabled-discovery tenant and503 storage_unavailable on DB failure; never fixture fallback.
+- [x] **RS-13.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
+- [x] **RS-13.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
 
 **Then:** proceed to [RS-16](#run-rs-16) when ready, or choose another dependency-ready task while blocked.
 
