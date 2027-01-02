@@ -1,10 +1,10 @@
 /** CON-41: explicit same-origin live transport; no fallback, cache or automatic retry. */
-import { decodeMenu, decodeMenuItem, decodeOrderDetail, decodeOwnMembershipList, decodeReceipt, decodeSettings, record, uuid, version, type Result, type LiveError, type LiveMenuItem, type SettingsUpdate, type MenuUpdate, type AvailabilityUpdate, type SubmitOrder, type PaymentReversal } from './live-types';
+import { decodeTable, decodeTables, decodeMember, decodeMembers, tableUpdateWire, memberUpdateWire, memberSubject, type TableUpdate, type MemberUpdate, decodeMenu, decodeMenuItem, decodeOrderDetail, decodeOwnMembershipList, decodeReceipt, decodeSettings, record, uuid, version, type Result, type LiveError, type LiveMenuItem, type SettingsUpdate, type MenuUpdate, type AvailabilityUpdate, type SubmitOrder, type PaymentReversal } from './live-types';
 
 export type StaffAccess = { token: string; restaurantId: string; signal: AbortSignal };
 export type FreshStaffAccess = () => Promise<StaffAccess | null>;
 type Transport = typeof fetch;
-type Options = { signal?: AbortSignal; access?: FreshStaffAccess; recovery?: boolean; key?: string; body?: string };
+type Options = { signal?: AbortSignal; access?: FreshStaffAccess; recovery?: boolean; key?: string; body?: string;successStatus?:number };
 const BASE = '/api/orderly/live';
 const TIMEOUT_MS = 10_000;
 const failure = (code: string, message: string, kind: LiveError['kind'], fields: string[] = []): Result<never> => ({ok:false,error:{code,message,fields,kind}});
@@ -13,11 +13,16 @@ function segment(value: string): string {
   if (typeof value !== 'string' || value.length > 100 || !/^[A-Za-z0-9._~-]+$/.test(value) || value === '.' || value === '..') throw new Error('Invalid path identifier');
   return value;
 }
+function subjectSegment(value:string) {
+  memberSubject(value);
+  if (!/^[A-Za-z0-9._~-]+$/.test(value) || value === '.' || value === '..') throw new Error('Invalid path identifier');
+  return value;
+}
 const guest = (rid: string) => `/restaurants/${segment(rid)}`;
 const staff = (rid: string) => `/staff${guest(rid)}`;
 // Only documented no-commit codes can make a sent mutation definitive, and never settle an earlier uncertain attempt.
 const businessErrors: Record<number, readonly string[]> = {
-  400:['invalid_request_origin'],401:['staff_auth_required','guest_session_required'],403:['permission_denied','origin_forbidden'],404:['not_found'],409:['version_conflict','cart_conflict','quote_changed','approval_stale','idempotency_conflict','last_owner','already_paid','already_reversed'],413:['request_too_large'],422:['invalid_input','money_out_of_range'],429:['rate_limited'],
+  400:['invalid_request_origin'],401:['staff_auth_required','guest_session_required'],403:['permission_denied','origin_forbidden'],404:['not_found'],409:['version_conflict','cart_conflict','quote_changed','approval_stale','idempotency_conflict','last_owner','label_conflict','already_paid','already_reversed'],413:['request_too_large'],422:['invalid_input','money_out_of_range'],429:['rate_limited'],
 };
 const availabilityErrors: Record<number, readonly string[]> = {502:['upstream_unavailable','upstream_redirect_rejected'],503:['storage_unavailable','identity_unavailable','pricing_unconfigured','invalid_config','live_disabled'],504:['upstream_timeout']};
 const messages: Record<number,string> = {400:'Invalid request',401:'Sign in required',403:'No access',404:'Not found',409:'Changed since review',413:'Request body exceeds 64 KiB',422:'Check highlighted fields',429:'Try later'};
@@ -77,7 +82,7 @@ export function createLiveApi(transport: Transport = fetch) {
       if (signal.aborted) return failure('cancelled','Request cancelled',mutation ? 'uncertain' : 'definitive');
       if (!response.ok) return httpError(response.status,payload,mutation,options.recovery === true);
       try {
-        if (response.status !== 200 && !(mutation && response.status === 201)) throw new Error('Unexpected success status');
+        if (options.successStatus!==undefined ? response.status!==options.successStatus : response.status !== 200 && !(mutation && response.status === 201)) throw new Error('Unexpected success status');
         return {ok:true,data:decode(payload)};
       }
       catch { return failure('invalid_response','Invalid live service response',mutation ? 'uncertain' : 'definitive'); }
@@ -86,7 +91,7 @@ export function createLiveApi(transport: Transport = fetch) {
       return failure(code,code === 'cancelled' ? 'Request cancelled' : 'Live service unavailable',mutation && (sent || options.recovery) ? 'uncertain' : 'definitive');
     }
   }
-  const staffRequest = <T>(method:'GET'|'PUT',rid:string,suffix:string,access:FreshStaffAccess,decode:(v:unknown)=>T,signal?:AbortSignal,body?:object) => request(method,staff(rid)+suffix,rid,decode,{access,signal,body:body === undefined ? undefined : JSON.stringify(body)});
+  const staffRequest = <T>(method:'GET'|'PUT',rid:string,suffix:string,access:FreshStaffAccess,decode:(v:unknown)=>T,signal?:AbortSignal,body?:object,successStatus?:number) => request(method,staff(rid)+suffix,rid,decode,{access,signal,successStatus,body:body === undefined ? undefined : JSON.stringify(body)});
   function prepare<T>(rid:string,path:string,key:string,body:object,decode:(value:unknown)=>T,access:FreshStaffAccess|undefined,recovery:boolean): PreparedCommand<T> {
     uuid(key);
     const serialized = JSON.stringify(body);
@@ -117,7 +122,27 @@ export function createLiveApi(transport: Transport = fetch) {
     updateSettings(rid:string,access:FreshStaffAccess,input:SettingsUpdate,signal?:AbortSignal) {
       const body = {expected_version:version(input.expectedVersion),name:input.name,brand_label:input.brandLabel,is_open:input.isOpen,timezone:input.timezone,hours:input.hours.map(h=>({day:h.day,opens_minute:h.opensMinute,closes_minute:h.closesMinute}))};
       decodeSettings({id:rid,ordering_enabled:false,version:body.expected_version,name:body.name,brand_label:body.brand_label,is_open:body.is_open,timezone:body.timezone,hours:body.hours},rid);
-      return staffRequest('PUT',rid,'/settings',access,v=>decodeSettings(v,rid),signal,body);
+      return staffRequest('PUT',rid,'/settings',access,v=>decodeSettings(v,rid),signal,body,200);
+    },
+    getTables: (rid:string,access:FreshStaffAccess,signal?:AbortSignal) => staffRequest('GET',rid,'/tables',access,v=>decodeTables(v,rid),signal),
+    getTable: (rid:string,target:string,access:FreshStaffAccess,signal?:AbortSignal) => staffRequest('GET',rid,'/tables/'+uuid(target),access,v=>decodeTable(v,rid,target),signal),
+    updateTable(rid:string,target:string,access:FreshStaffAccess,input:TableUpdate,signal?:AbortSignal) {
+      const body = tableUpdateWire(input);
+      return staffRequest('PUT',rid,'/tables/'+uuid(target),access,v=>{
+        const row=decodeTable(v,rid,target);
+        if(row.label!==body.label || row.active!==body.active || (row.version!==body.expected_version && row.version!==body.expected_version+1)) throw new Error('Invalid acknowledgement');
+        return row;
+      },signal,body,body.expected_version===0?201:200);
+    },
+    getMembers: (rid:string,access:FreshStaffAccess,signal?:AbortSignal) => staffRequest('GET',rid,'/members',access,v=>decodeMembers(v,rid),signal),
+    getMember: (rid:string,target:string,access:FreshStaffAccess,signal?:AbortSignal) => staffRequest('GET',rid,'/members/'+subjectSegment(target),access,v=>decodeMember(v,rid,target),signal),
+    updateMember(rid:string,target:string,access:FreshStaffAccess,input:MemberUpdate,signal?:AbortSignal) {
+      const body=memberUpdateWire(input);
+      return staffRequest('PUT',rid,'/members/'+subjectSegment(target),access,v=>{
+        const row=decodeMember(v,rid,target);
+        if(row.role!==body.role || row.active!==body.active || (row.version!==body.expected_version && row.version!==body.expected_version+1)) throw new Error('Invalid acknowledgement');
+        return row;
+      },signal,body,body.expected_version===0?201:200);
     },
     getMenu: (rid:string,access:FreshStaffAccess,signal?:AbortSignal) => staffRequest('GET',rid,'/menu',access,v=>decodeMenu(v,rid),signal),
     updateMenuItem(rid:string,access:FreshStaffAccess,itemId:string,input:MenuUpdate,signal?:AbortSignal) {

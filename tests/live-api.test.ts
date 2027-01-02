@@ -196,3 +196,33 @@ describe('CON-41 credential scope fencing',()=>{
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('RS-50 owner operations',()=>{
+  it('uses exact table fixture routes, payload and scoped bearer',async()=>{
+    const send=transport().mockResolvedValueOnce(response(wire('CON-12-1').response)).mockResolvedValueOnce(response(wire('CON-12-2').response));
+    const api=createLiveApi(send);
+    expect(await api.getTables(rid,access())).toMatchObject({ok:true,data:[{id:tableId,restaurantId:rid}]});
+    expect(await api.updateTable(rid,tableId!,access(),{expectedVersion:1,label:'T1',active:true})).toMatchObject({ok:true});
+    expect(send.mock.calls[1][0]).toBe(wire('CON-12-2').gateway_path);
+    expect(JSON.parse(String(send.mock.calls[1][1]?.body))).toEqual(wire('CON-12-2').request);
+  });
+  it('rejects foreign table acknowledgement and retains uncertainty',async()=>{
+    const send=transport().mockResolvedValue(response({...wire('CON-12-2').response,restaurant_id:'r-other'}));
+    expect(await createLiveApi(send).updateTable(rid,tableId!,access(),{expectedVersion:1,label:'T1',active:true})).toMatchObject({ok:false,error:{kind:'uncertain'}});
+  });
+  it('uses membership fixture and rejects wrong staff scope before send',async()=>{
+    const send=transport().mockResolvedValue(response(wire('CON-06-2').response));
+    const api=createLiveApi(send);
+    expect(await api.updateMember(rid,'clerk-synthetic-owner',access(),{expectedVersion:1,role:'owner',active:true})).toMatchObject({ok:true});
+    expect(send.mock.calls[0][0]).toBe(wire('CON-06-2').gateway_path);
+    expect(await api.getMembers(rid,access(new AbortController(),'other'))).toMatchObject({ok:false,error:{code:'staff_auth_required'}});
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('RS-50 create/update acknowledgement must have exact HTTP success status',async()=>{
+  const send=transport().mockResolvedValue(response(wire('CON-12-2').response,200));
+  expect(await createLiveApi(send).updateTable(rid,tableId!,access(),{expectedVersion:0,label:'T1',active:true})).toMatchObject({ok:false,error:{kind:'uncertain'}});
+  send.mockResolvedValue(response(wire('CON-12-2').response,201));
+  expect(await createLiveApi(send).updateTable(rid,tableId!,access(),{expectedVersion:1,label:'T1',active:true})).toMatchObject({ok:false,error:{kind:'uncertain'}});
+});

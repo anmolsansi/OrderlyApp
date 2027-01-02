@@ -25,7 +25,9 @@ export function LiveHeader({ title }: { title: string }) {
 /** Presentation only: role/restaurant must come from the verified session, never URL or storage.
  * Protected actions and reads still require fresh CON-08 access and backend authorization.
  */
-export function LiveShell({ restaurant, role, children }: {
+export function LiveShell({ restaurant, role, children, settingsRoute = false, dirty = false }: {
+  dirty?:boolean;
+  settingsRoute?: boolean;
   restaurant: string | null;
   role: Role | null;
   children: ReactNode;
@@ -41,23 +43,28 @@ export function LiveShell({ restaurant, role, children }: {
       </div>
     </section>;
   }
-  return <RoleWorkspace key={JSON.stringify([restaurant, role])} restaurant={restaurant} role={role}>{children}</RoleWorkspace>;
+  return <RoleWorkspace key={JSON.stringify([restaurant, role])} restaurant={restaurant} role={role} settingsRoute={settingsRoute} dirty={dirty}>{children}</RoleWorkspace>;
 }
 
-function RoleWorkspace({ restaurant, role, children }: { restaurant: string; role: Role; children: ReactNode }) {
+function RoleWorkspace({ restaurant, role, children, settingsRoute, dirty }: { dirty:boolean; restaurant: string; role: Role; children: ReactNode; settingsRoute:boolean }) {
   const id = useId();
   const links = role === 'guest' ? [] : destinations[role];
-  const [selected, setSelected] = useState<Section | undefined>(links[0]);
+  const contentSection = settingsRoute && role === 'owner' ? 'Settings' : links[0];
+  const [selected, setSelected] = useState<Section | undefined>(contentSection);
   // Keep the task subtree mounted when moving between destinations. The owning
   // downstream routes supply actual screens; this shell never fakes their data.
-  const home = selected === links[0];
+  const home = selected === contentSection;
   return <section className="live-task-screen live-role-shell" aria-label={restaurant + ' workspace'}>
     <LiveHeader title={restaurant + ' · ' + roleNames[role]} />
     {links.length > 0 && <nav className="live-shell-nav" aria-label="Restaurant workspace">
-      {links.map(section => <a key={section} className="live-shell-link" href={'#' + id + '-' + section.toLowerCase()}
+      {links.map(section => <a key={section} className="live-shell-link" href={section === 'Settings' && !settingsRoute ? '/staff/'+encodeURIComponent(restaurant)+'/settings' : '#' + id + '-' + section.toLowerCase()}
         aria-current={selected === section ? 'page' : undefined}
         onClick={event => {
           // Same-document destination; native keyboard activation remains available.
+          if (section === 'Settings' && !settingsRoute) {
+            if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && dirty && !window.confirm('Leave this workspace and discard unsaved drafts? Unresolved operations remain protected.')) event.preventDefault();
+            return;
+          }
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           event.preventDefault();
           setSelected(section);
@@ -66,10 +73,10 @@ function RoleWorkspace({ restaurant, role, children }: { restaurant: string; rol
     <div className="live-shell-content">
       {links.map(section => <section key={section} id={id + '-' + section.toLowerCase()} hidden={selected !== section} aria-label={section}>
         <h2>{section}</h2>
-        {section === links[0] ? children : <p>This workspace is not available yet.</p>}
+        {section === contentSection ? children : <p>This workspace is not available yet.</p>}
       </section>)}
       {role === 'guest' && children}
-      {!home && role !== 'guest' && <p className="live-muted">Return to {links[0]} to continue your previous task.</p>}
+      {!home && role !== 'guest' && <p className="live-muted">Return to {contentSection} to continue your previous task.</p>}
     </div>
   </section>;
 }

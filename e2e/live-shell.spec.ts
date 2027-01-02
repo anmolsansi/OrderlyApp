@@ -103,6 +103,7 @@ test('owner navigation is identical at narrow/wide widths and keyboard zoom, wit
   await choose(page);
   const nav = page.getByRole('navigation', { name: 'Restaurant workspace' });
   const names = ['Overview', 'Orders', 'Menu', 'Marketing', 'Settings'];
+  await expect(nav.getByRole('link',{name:'Settings'})).toHaveAttribute('href','/staff/r-demo/settings');
   for (const [width, zoom] of [[1280,100], [375,100], [640,100], [320,100], [1280,200], [1280,400]]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(value => { document.documentElement.style.fontSize = value + '%'; }, zoom);
