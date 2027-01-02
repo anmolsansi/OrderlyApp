@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
+import base64
 import json
 
 import psycopg
@@ -128,6 +129,18 @@ def test_keyset_pagination_and_query_validation(client, auth, tenants, postgres_
         error(client.get(path(rid)+"?"+query, headers=h), 422, "invalid_input", [field])
 
 
+def test_offer_cursor_openapi_matches_nonempty_validation():
+    from fastapi import FastAPI
+    from app.staff_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    operation = app.openapi()["paths"]["/v1/live/staff/restaurants/{rid}/offers"]["get"]
+    cursor = next(p for p in operation["parameters"] if p["name"] == "cursor")
+    assert cursor["required"] is False
+    assert cursor["schema"] == {"type": "string", "minLength": 1, "maxLength": 2048}
+
+
 def test_invalid_list_queries_do_not_open_database(client, auth, tenants, monkeypatch):
     from app import staff_routes
 
@@ -136,8 +149,22 @@ def test_invalid_list_queries_do_not_open_database(client, auth, tenants, monkey
 
     monkeypatch.setattr(staff_routes, "staff_connection", forbidden_connection)
     h = auth(tenants["owner"])
+    malformed_cursors = (
+        "bad!", "a", "e30", "a" * 2049,
+        base64.urlsafe_b64encode(json.dumps(
+            [tenants["a"], "not-a-timestamp", str(uuid4())]).encode()
+        ).decode().rstrip("="),
+        base64.urlsafe_b64encode(json.dumps(
+            [tenants["a"], body()["starts_at"], "not-a-uuid"]).encode()
+        ).decode().rstrip("="),
+        base64.urlsafe_b64encode(json.dumps(
+            [tenants["b"], body()["starts_at"], str(uuid4())]).encode()
+        ).decode().rstrip("="),
+    )
     for query, field in (("limit=abc", "limit"), ("limit=101", "limit"),
-                         ("limit=1&limit=2", "limit"), ("foo=1", "foo"), ("cursor=", "cursor")):
+                         ("limit=1&limit=2", "limit"), ("foo=1", "foo"), ("cursor=", "cursor"),
+                         ("cursor=a&cursor=b", "cursor"),
+                         *((f"cursor={cursor}", "cursor") for cursor in malformed_cursors)):
         error(client.get(path(tenants["a"]) + "?" + query, headers=h), 422, "invalid_input", [field])
 
 
