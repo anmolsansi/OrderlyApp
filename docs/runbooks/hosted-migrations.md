@@ -48,7 +48,7 @@ Verified locally against `backend/migrations/*.sql` and PostgreSQL `schema_migra
 | 9 | `009_staff_memberships.sql` | `b10605736fca64198d0ea09fd3e4ed61804e876c35741bc3f45e34b8a16fdf88` | **Missing** |
 | 10 | `010_staff_audit_truncate.sql` | `7364c3cb3def01e289f62417ff545e022967fe7563dadd97e4500151df4614dd` | **Missing** |
 | 11 | `011_live_menu_items.sql` | `cd57f30fd2db9b37bac939bb3ecf7654065e63d94fd62bacbe557351b6a21b92` | **Expected missing (merged in RS-10 PR `#105` `f40677e`; not yet independently re-verified against hosted Neon)** — `#99` pending plan now expects `007`–`011` |
-| 12 | `012_live_promotions.sql` | `30a6c5d6cf315abb74a71d1ac5dfba0b7b62fddbe0f81b5c815a40e3ff3b70ab` | **Expected missing (RS-16 candidate PR #121; no hosted verification or application)** — if merged, the checked-in inventory extends to `012`; all #99 Gates A–D and separate production approval remain mandatory. |
+| 12 | `012_live_promotions.sql` | `30a6c5d6cf315abb74a71d1ac5dfba0b7b62fddbe0f81b5c815a40e3ff3b70ab` | **Expected missing (RS-16 PR #121 merged; no hosted verification or application)** — checked-in inventory extends to `012`; all #99 Gates A–D and separate production approval remain mandatory. |
 
 `001`–`006` stored checksums are `NULL` because the ledger pre-dates the checksum column, not because drift was detected: `migrate.py` backfills them from the exact reviewed files on the first authorized run and aborts if any non-null checksum differs.
 

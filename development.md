@@ -1207,14 +1207,14 @@ Full inputs, SQL/DTOs, security and migration rules, baseline evidence and defin
 
 ### RS-16 · Store owner-defined public promotion rules
 
-**Planned.** Implementation. Entry gates: RF-05, RS-01, RS-09, RS-12. Manager confirms provider acceptance and grants one owner the listed write scope before dispatch.
+**Implementation merged and technically verified at `178f6f40094be1d3564140e35fb86c3ae0aaedd7` ([PR #121](https://github.com/anmolsansi/OrderlyApp/pull/121), [integrated CI 53270225818](https://github.com/anmolsansi/OrderlyApp/actions/runs/53270225818) 7/7); scoped provider acceptance BLOCKED on the missing exact-head Graphify verdict; CON-16 NOT FROZEN; downstream runtime dispatch not authorized.** [Execution evidence](docs/qa/rs16-execution-and-handoff.md). Input handoff scoped to RS-16; future consumer dispatch requires separate approval.
 
 ##### First check
 
 Save an eligible offer as owner of A. Attempt to edit it from B and verify A's offer and redemption counter stay intact.
 
 **Owned files / complete allowed change list**
-- **CREATE** `backend/migrations/010_live_promotions.sql` — only the bounded outcome in this packet.
+- **CREATE** `backend/migrations/012_live_promotions.sql` — only the bounded outcome in this packet.
 - **CREATE** `backend/app/live_promotions.py` — only the bounded outcome in this packet.
 - EDIT `backend/app/staff_routes.py` after **CREATE** by RS-06 — only the bounded outcome in this packet.
 - **CREATE** `backend/tests/test_live_promotions.py` — behavior/negative assertion ownership.
@@ -3310,7 +3310,8 @@ The exact maintained source is [restaurant-service-v1.md](https://github.com/anm
 
 ##### CON-16 — Store owner-defined public promotion rules
 
-- **Provider / source-of-truth owner:** RS-16 (promotions); source: **CREATE** `backend/migrations/010_live_promotions.sql`.
+- **Provider / source-of-truth owner:** RS-16 (promotions); source: **CREATE** `backend/migrations/012_live_promotions.sql`.
+- **Implementation evidence:** Implementation merged and technically verified at `178f6f40094be1d3564140e35fb86c3ae0aaedd7` ([PR #121](https://github.com/anmolsansi/OrderlyApp/pull/121), [integrated CI 53270225818](https://github.com/anmolsansi/OrderlyApp/actions/runs/53270225818) 7/7); scoped provider acceptance BLOCKED on the missing exact-head Graphify verdict; CON-16 NOT FROZEN; downstream runtime dispatch not authorized. [Provider handoff](docs/qa/rs16-execution-and-handoff.md).
 - **Consumers:** RS-17, RS-24, RS-27, RS-28, RS-66.
 - **Type:** schema/API/function/config boundary as specified below.
 - **Inputs / outputs / constraints:** CON-16: DB-D promotions; owner GET/PUT /v1/live/staff/restaurants/{rid}/offers/{id}. PUT {expected_version,code,starts_at,ends_at,min_subtotal_minor,percent_bps,max_discount_minor,max_redemptions,active}->Offer. GET .../offers returns {offers:Offer[]} sorted by starts_at descending then ID; bounded to 100 with opaque next_cursor or null and limit1–100 default50. PUT creates with expected_version=0 (201), edits require current version (200). Code normalized uppercase ASCII [A-Z0-9-]{3,32}; percent1–10000 basis points; dates UTC start<end; positive cap and max_redemptions. One rule per restaurant/code; public transferable code.
@@ -5274,3 +5275,8 @@ Owner accepted Cycle 02 PASS and CON-12 scoped provider handoff, then authorized
 ## RS-13 scoped synthetic catalog acceptance — 2027-01-02
 
 Owner authorized CON-10/12 handoff to RS-13 only and explicit default-deny discovery ([decision](https://github.com/anmolsansi/OrderlyApp/issues/92#issuecomment-8300753343)). RS-13 provider accepted at `d470265a50eca28242c0eab921e1d21b1bd83007` (PR #117), [CI 53260661488](https://github.com/anmolsansi/OrderlyApp/actions/runs/53260661488) 7/7. [Evidence](docs/qa/rs13-execution-and-handoff.md). Second scoped implementation acceptance after Cycle 02; no new independent checkpoint or formal freeze. Input exception expires on completion; CON-13 NOT FROZEN and downstream dispatch not authorized. All hosted/commercial gates remain.
+
+
+## RS-16 merged promotion provider evidence — 2027-01-02
+
+Implementation merged and technically verified at `178f6f40094be1d3564140e35fb86c3ae0aaedd7` ([PR #121](https://github.com/anmolsansi/OrderlyApp/pull/121), [integrated CI 53270225818](https://github.com/anmolsansi/OrderlyApp/actions/runs/53270225818) 7/7); scoped provider acceptance BLOCKED on the missing exact-head Graphify verdict; CON-16 NOT FROZEN; downstream runtime dispatch not authorized. [Evidence and handoff](docs/qa/rs16-execution-and-handoff.md). Owner-authorized narrow CON-09/12 handoff and implementation/test scope expansions expire on completion; third post-Cycle 02 implementation packet (acceptance pending), formal freeze/independent checkpoint and real consumer/hosted gates remain separate.

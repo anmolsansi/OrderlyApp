@@ -129,6 +129,18 @@ def test_keyset_pagination_and_query_validation(client, auth, tenants, postgres_
         error(client.get(path(rid)+"?"+query, headers=h), 422, "invalid_input", [field])
 
 
+def test_offer_cursor_openapi_matches_nonempty_validation():
+    from fastapi import FastAPI
+    from app.staff_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    operation = app.openapi()["paths"]["/v1/live/staff/restaurants/{rid}/offers"]["get"]
+    cursor = next(p for p in operation["parameters"] if p["name"] == "cursor")
+    assert cursor["required"] is False
+    assert cursor["schema"] == {"type": "string", "minLength": 1, "maxLength": 2048}
+
+
 def test_invalid_list_queries_do_not_open_database(client, auth, tenants, monkeypatch):
     from app import staff_routes
 
