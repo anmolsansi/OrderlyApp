@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
+import base64
 import json
 
 import psycopg
@@ -136,8 +137,22 @@ def test_invalid_list_queries_do_not_open_database(client, auth, tenants, monkey
 
     monkeypatch.setattr(staff_routes, "staff_connection", forbidden_connection)
     h = auth(tenants["owner"])
+    malformed_cursors = (
+        "bad!", "a", "e30", "a" * 2049,
+        base64.urlsafe_b64encode(json.dumps(
+            [tenants["a"], "not-a-timestamp", str(uuid4())]).encode()
+        ).decode().rstrip("="),
+        base64.urlsafe_b64encode(json.dumps(
+            [tenants["a"], body()["starts_at"], "not-a-uuid"]).encode()
+        ).decode().rstrip("="),
+        base64.urlsafe_b64encode(json.dumps(
+            [tenants["b"], body()["starts_at"], str(uuid4())]).encode()
+        ).decode().rstrip("="),
+    )
     for query, field in (("limit=abc", "limit"), ("limit=101", "limit"),
-                         ("limit=1&limit=2", "limit"), ("foo=1", "foo"), ("cursor=", "cursor")):
+                         ("limit=1&limit=2", "limit"), ("foo=1", "foo"), ("cursor=", "cursor"),
+                         ("cursor=a&cursor=b", "cursor"),
+                         *((f"cursor={cursor}", "cursor") for cursor in malformed_cursors)):
         error(client.get(path(tenants["a"]) + "?" + query, headers=h), 422, "invalid_input", [field])
 
 
