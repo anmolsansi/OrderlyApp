@@ -43,9 +43,8 @@ def _id(value: str) -> str:
     return value
 
 
-class OfferUpdate(BaseModel):
+class OfferRules(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    expected_version: int = Field(ge=0, le=MAX_VERSION)
     code: str = Field(min_length=3, max_length=32)
     starts_at: str
     ends_at: str
@@ -69,9 +68,11 @@ class OfferUpdate(BaseModel):
         return stamp.isoformat()
 
 
-class Offer(OfferUpdate):
-    # Response excludes the mutation's expected_version field.
-    expected_version: int = Field(default=0, exclude=True)
+class OfferUpdate(OfferRules):
+    expected_version: int = Field(ge=0, le=MAX_VERSION)
+
+
+class Offer(OfferRules):
     id: str
     restaurant_id: str
     version: int = Field(ge=1, le=MAX_VERSION)

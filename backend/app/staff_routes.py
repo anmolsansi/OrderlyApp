@@ -21,6 +21,7 @@ from .live_menu import (
 )
 from .live_settings import Settings, SettingsUpdate, get_settings, put_settings
 from .live_tables import Table, Tables, TableUpdate, get_table, list_tables, put_table
+from .live_promotions import Offer, Offers, OfferUpdate, get_offer, list_offers, put_offer
 from .staff_memberships import (
     Membership, MembershipSummary, MembershipUpdate, get_member, invalid,
     list_members, list_own_memberships, put_member, unavailable,
@@ -242,3 +243,45 @@ async def update_restaurant_table(rid: str, table_id: str, request: Request, res
     response.status_code = 201 if created else 200
     response.headers["Cache-Control"] = "no-store"
     return table
+
+@router.get("/restaurants/{rid}/offers", response_model=Offers)
+def restaurant_offers(rid: str, request: Request, response: Response,
+                      principal: StaffPrincipal = Depends(staff_principal)):
+    response.headers["Cache-Control"] = "no-store"
+    # Direct backend enforces the same query allowlist as the gateway.
+    query = request.query_params
+    with staff_connection() as conn:
+        for key in query:
+            if key not in ("limit", "cursor") or len(query.getlist(key)) != 1:
+                raise invalid([key])
+        raw = query.get("limit", "50")
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 3:
+            raise invalid(["limit"])
+        return list_offers(conn, principal, rid, int(raw), query.get("cursor"))
+
+
+@router.get("/restaurants/{rid}/offers/{offer_id}", response_model=Offer)
+def restaurant_offer(rid: str, offer_id: str, response: Response,
+                     principal: StaffPrincipal = Depends(staff_principal)):
+    response.headers["Cache-Control"] = "no-store"
+    with staff_connection() as conn:
+        return get_offer(conn, principal, rid, offer_id)
+
+
+def _write_offer(principal: StaffPrincipal, rid: str, offer_id: str, change: OfferUpdate):
+    with staff_connection() as conn:
+        return put_offer(conn, principal, rid, offer_id, change)
+
+
+@router.put("/restaurants/{rid}/offers/{offer_id}", response_model=Offer,
+            responses={201: {"model": Offer}},
+            openapi_extra={"requestBody": {"required": True, "content": {
+                "application/json": {"schema": OfferUpdate.model_json_schema()}
+            }}})
+async def update_restaurant_offer(rid: str, offer_id: str, request: Request, response: Response,
+                                  principal: StaffPrincipal = Depends(staff_principal)):
+    change = await _read_update(request, OfferUpdate)
+    offer, created = await run_in_threadpool(_write_offer, principal, rid, offer_id, change)
+    response.status_code = 201 if created else 200
+    response.headers["Cache-Control"] = "no-store"
+    return offer
