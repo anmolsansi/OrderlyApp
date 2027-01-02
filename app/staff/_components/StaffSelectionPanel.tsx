@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { StaffRole, StaffSelectionView } from '../../../lib/staff-session';
+import { LiveShell } from '../../components/LiveShell';
 
 const roleLabel: Record<StaffRole, string> = {
   owner: 'Owner',
@@ -69,8 +70,8 @@ function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signe
   const selecting = state.view === 'choose' || state.view === 'workspace';
 
   return (
-    <section className="live-task-screen" aria-label="Staff workspace" style={{ padding: '1rem' }}>
-      <div className="live-panel" style={{ maxWidth: '48rem', margin: '0 auto', padding: '1rem', borderRadius: '0.75rem' }}>
+    <section className="live-task-screen" aria-label="Staff workspace" style={{ padding: '1rem min(1rem, 4vw)' }}>
+      <div className="live-panel" style={{ maxWidth: '48rem', margin: '0 auto', padding: '1rem min(1rem, 4vw)', borderRadius: '0.75rem' }}>
         <h1>Restaurant staff</h1>
         {state.view === 'loading' && <p role="status">Loading staff access…</p>}
         {state.view === 'signed_out' && <div><p>Sign in with your staff account.</p>{signIn}</div>}
@@ -109,9 +110,9 @@ function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signe
         )}
       </div>
       {state.view === 'workspace' && state.restaurantId !== null && state.activeRole !== null && (
-        <div key={state.scopeKey} aria-label="Selected restaurant workspace">
-          <p role="status">{state.restaurantId} · {roleLabel[state.activeRole]}</p>
-          {workspace}
+        <div key={state.scopeKey}>
+          <p role="status" aria-label="Selected restaurant workspace">{state.restaurantId} · {roleLabel[state.activeRole]}</p>
+          <LiveShell restaurant={state.restaurantId} role={state.activeRole}>{workspace}</LiveShell>
         </div>
       )}
     </section>

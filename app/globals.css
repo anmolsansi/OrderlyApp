@@ -1881,3 +1881,58 @@ html[data-theme='dark'] {
 @media (max-width: 40rem) {
   .live-theme-header-inner { padding-inline: min(1rem, 4vw); }
 }
+
+/* RS-40: selected shell owns the appearance control. The legacy root control
+   remains available before staff selection and on existing mock pages. */
+body:has(.live-role-shell) > .root-appearance { display: none; }
+.live-role-shell { min-height: 0; }
+.live-shell-content, .live-shell-nav {
+  max-width: 73.75rem;
+  margin-inline: auto;
+  padding: 1rem min(1.5rem, 4vw);
+  min-width: 0;
+}
+.live-shell-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--live-border);
+}
+.live-shell-link, .live-form-errors a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 0.25rem min(0.75rem, 3vw);
+  color: var(--live-link);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.live-shell-link[aria-current='page'] {
+  font-weight: 700;
+  border-bottom: 3px solid var(--live-link);
+  background: var(--live-panel-secondary);
+}
+.live-form-errors {
+  border-radius: 0.5rem;
+  padding: 1rem;
+  margin-block: 1rem;
+}
+.live-form-errors:focus { outline: 3px solid var(--live-focus); outline-offset: 3px; }
+.live-form-errors h2 { color: var(--live-error); }
+.live-form-errors ul { padding-inline-start: 1.25em; }
+.live-form-errors a { color: var(--live-link); }
+
+.live-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

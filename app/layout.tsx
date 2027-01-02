@@ -35,7 +35,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
       </head>
       <body className={plexSans.variable}>
-        <header aria-label="Appearance" className="live-theme-header">
+        <header aria-label="Appearance" className="live-theme-header root-appearance">
           <div className="live-theme-header-inner">
             <span className="live-theme-identity">OrderlyApp appearance</span>
             <ThemeToggle />
