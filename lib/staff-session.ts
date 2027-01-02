@@ -203,3 +203,36 @@ export function applyStaffSelectionLoad(
       current.generation !== completed.generation || current.scopeKey !== completed.scopeKey) return current;
   return completed;
 }
+
+// RS-50 recovery is tab-scoped, persists reload/sign-out, and holds metadata only.
+// Stored identifiers are hashed; only the current authenticated SDK actor selects a scope.
+export type OwnerOperation = 'settings' | 'table' | 'member';
+export type OwnerRecovery = Readonly<{id:string;operation:OwnerOperation;targetHash:string;expectedVersion:number}>;
+export async function recoveryHash(value: string): Promise<string> {
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+}
+export async function ownerRecoveryKey(actor:string,rid:string) {
+  return 'orderly:rs50:pending:'+await recoveryHash(JSON.stringify([actor,rid]));
+}
+export function readOwnerRecovery(storage:Pick<Storage,'getItem'>,key:string):OwnerRecovery|null {
+  const raw=storage.getItem(key);
+  if(raw===null) return null;
+  const value:unknown=JSON.parse(raw);
+  if(!record(value)||!exactKeys(value,['id','operation','targetHash','expectedVersion'])||
+    typeof value.id!=='string'||! /^[a-f0-9-]{36}$/.test(value.id)||
+    !['settings','table','member'].includes(String(value.operation))||
+    typeof value.targetHash!=='string'||!/^[a-f0-9]{64}$/.test(value.targetHash)||
+    typeof value.expectedVersion!=='number'||!Number.isSafeInteger(value.expectedVersion)||value.expectedVersion<0) throw new Error('Invalid recovery record');
+  return value as OwnerRecovery;
+}
+export function beginOwnerRecovery(storage:Pick<Storage,'getItem'|'setItem'>,key:string,value:OwnerRecovery):boolean {
+  if(readOwnerRecovery(storage,key)) return false;
+  storage.setItem(key,JSON.stringify(value));
+  return readOwnerRecovery(storage,key)?.id===value.id;
+}
+export function clearOwnerRecovery(storage:Pick<Storage,'getItem'|'removeItem'>,key:string,id:string):boolean {
+  if(readOwnerRecovery(storage,key)?.id!==id) return false;
+  storage.removeItem(key);
+  return readOwnerRecovery(storage,key)===null;
+}

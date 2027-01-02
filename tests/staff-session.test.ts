@@ -147,3 +147,22 @@ describe('staff presentation credential minimization', () => {
     expect(decodeStaffSession({ status: 'ready', token: unsafeToken, restaurantId: 'r-demo', role: 'owner' })).toBeNull();
   });
 });
+
+it('RS-50 recovery survives a remount, isolates actors, and stores no credentials or raw subject',async()=>{
+  const {ownerRecoveryKey,recoveryHash,readOwnerRecovery,beginOwnerRecovery,clearOwnerRecovery}=await import('../lib/staff-session');
+  const map=new Map<string,string>();
+  const storage={getItem:(key:string)=>map.get(key)??null,setItem:(key:string,value:string)=>{map.set(key,value);},removeItem:(key:string)=>{map.delete(key);}};
+  const key=await ownerRecoveryKey('actor-a','r-demo');
+  const marker={id:'00000001-1111-4111-8111-111111111111',operation:'member' as const,targetHash:await recoveryHash('subject-private'),expectedVersion:1};
+  expect(beginOwnerRecovery(storage,key,marker)).toBe(true);
+  expect(beginOwnerRecovery(storage,key,marker)).toBe(false);
+  expect(readOwnerRecovery(storage,key)).toEqual(marker);
+  expect(readOwnerRecovery(storage,await ownerRecoveryKey('actor-b','r-demo'))).toBeNull();
+  expect(readOwnerRecovery(storage,await ownerRecoveryKey('actor-a','r-other'))).toBeNull();
+  expect(JSON.stringify([...map])).not.toMatch(/actor-a|subject-private|r-demo/);
+  expect(clearOwnerRecovery(storage,key,'wrong')).toBe(false);
+  expect(clearOwnerRecovery(storage,key,marker.id)).toBe(true);
+  expect(readOwnerRecovery(storage,key)).toBeNull();
+  storage.setItem(key,'{}');
+  expect(()=>readOwnerRecovery(storage,key)).toThrow();
+});

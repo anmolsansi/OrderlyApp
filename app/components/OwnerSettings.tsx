@@ -5,6 +5,7 @@ import { StaffSessionController, useStaffAccess, useStaffSession } from '../staf
 import { createLiveApi } from '../../lib/live-api';
 import type { LiveSettings, Result, SettingsUpdate } from '../../lib/live-types';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ownerRecoveryKey, recoveryHash, readOwnerRecovery, beginOwnerRecovery, clearOwnerRecovery, type OwnerRecovery, type OwnerOperation } from '../../lib/staff-session';
 import { FormErrors } from './FormErrors';
 import { LiveFeedback, LiveSaveButton } from './LiveShell';
 
@@ -12,7 +13,7 @@ const api = createLiveApi();
 
 /** The URL identifies the requested restaurant, not the staff authority. */
 export function OwnerSettingsScreen({ restaurantId }: { restaurantId: string }) {
-  return <main><StaffSessionController signIn={<SignIn routing="hash" withSignUp={false} />}>
+  return <main><StaffSessionController requestedRestaurant={restaurantId} signIn={<SignIn routing="hash" withSignUp={false} />}>
     <OwnerSettings restaurantId={restaurantId} />
   </StaffSessionController></main>;
 }
@@ -23,10 +24,96 @@ export function OwnerSettings({ restaurantId }: { restaurantId: string }) {
   if (session.status !== 'ready' || !access || session.restaurantId !== restaurantId || session.role !== 'owner') {
     return <section aria-label="Owner settings"><h2>Owner settings</h2><p role="status">Access denied. Select this restaurant with an active owner membership.</p></section>;
   }
-  return <SettingsRead key={restaurantId} restaurantId={restaurantId} getFreshAccess={access.getFreshAccess} />;
+  return <OwnerWorkspace key={restaurantId} restaurantId={restaurantId} />;
 }
 
-function SettingsRead({ restaurantId, getFreshAccess }: { restaurantId: string; getFreshAccess: NonNullable<ReturnType<typeof useStaffAccess>>['getFreshAccess'] }) {
+// One unresolved owner write per actor/restaurant is intentionally conservative.
+// No body, token, role, raw Clerk subject or table label is stored.
+function useOwnerRecovery(rid:string) {
+  const staff=useStaffAccess()!;
+  const [state,setState]=useState<{key:string;record:OwnerRecovery|null}|null>(null);
+  const [failure,setFailure]=useState(false);
+  const [message,setMessage]=useState('');
+  const [reviewed,setReviewed]=useState(false);
+  const fence=useRef(false);
+  const mounted=useRef(false);
+  useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  useEffect(()=>{
+    let current=true;
+    void ownerRecoveryKey(staff.actorId,rid).then(key=>{
+      const record=readOwnerRecovery(sessionStorage,key);
+      if(current) setState({key,record});
+    }).catch(()=>{if(current)setFailure(true);});
+    return()=>{current=false;};
+  },[staff.actorId,rid]);
+  async function begin(operation:OwnerOperation,target:string,expectedVersion:number) {
+    if(!state||state.record||failure||fence.current) return null;
+    fence.current=true;
+    try {
+      const access=await staff.getFreshAccess();
+      if(!mounted.current||!access||access.restaurantId!==rid||access.signal.aborted) return null;
+      const record:OwnerRecovery={id:crypto.randomUUID(),operation,targetHash:await recoveryHash(target),expectedVersion};
+      if(!mounted.current||access.signal.aborted) return null;
+      if(!beginOwnerRecovery(sessionStorage,state.key,record)) {
+        setState({...state,record:readOwnerRecovery(sessionStorage,state.key)});return null;
+      }
+      setState({...state,record});setReviewed(false);return record;
+    } catch {if(mounted.current)setFailure(true);return null;}
+    finally {fence.current=false;}
+  }
+  function finish(record:OwnerRecovery) {
+    if(!state||!mounted.current) return false;
+    try {
+      if(!clearOwnerRecovery(sessionStorage,state.key,record.id)) {setFailure(true);return false;}
+      setState({...state,record:null});setReviewed(false);setMessage('');return true;
+    } catch {setFailure(true);return false;}
+  }
+  async function check(record:OwnerRecovery) {
+    // Always perform a fresh owner-authorized provider read. A newer CAS version
+    // proves the old version cannot commit in future, not who performed a write.
+    if(record.operation==='settings') {
+      const result=await api.getSettings(rid,staff.getFreshAccess);
+      return result.ok && await recoveryHash(rid)===record.targetHash && result.data.version>record.expectedVersion;
+    }
+    const result=record.operation==='table'?await api.getTables(rid,staff.getFreshAccess):await api.getMembers(rid,staff.getFreshAccess);
+    if(!result.ok) return false;
+    for(const row of result.data) {
+      if(await recoveryHash('id' in row?row.id:row.subject)===record.targetHash) return row.version>record.expectedVersion;
+    }
+    return false;
+  }
+  async function review(acknowledge=false) {
+    if(!state?.record||fence.current||failure) return;
+    fence.current=true;
+    try {
+      const safe=await check(state.record);
+      if(!mounted.current) return;
+      if(!safe) {setReviewed(false);setMessage('Original outcome unresolved. No conflicting save is permitted. Manual provider review is required.');return;}
+      if(acknowledge && reviewed) {
+        if(finish(state.record)) setMessage('Original outcome unproven; newer server version prevents the old write. Review current values before saving.');
+      } else {setReviewed(true);setMessage('Requires manual review: a newer version prevents the old write, but does not prove its outcome. Review provider values before releasing the fence.');}
+    } catch {if(mounted.current)setMessage('Unable to verify the original operation. No conflicting save is permitted.');}
+    finally {fence.current=false;}
+  }
+  return {blocked:!state||failure||!!state.record,record:state?.record??null,begin,finish,review,reviewed,message,failure};
+}
+type RecoveryFence=ReturnType<typeof useOwnerRecovery>;
+function OwnerWorkspace({restaurantId}:{restaurantId:string}) {
+  const access=useStaffAccess()!;
+  const recovery=useOwnerRecovery(restaurantId);
+  return <>
+    {recovery.failure && <p role="alert">Recovery storage unavailable. Writes disabled.</p>}
+    {recovery.record && <section aria-label="Unresolved owner action"><p role="status">An owner action is unresolved or in progress. Conflicting writes are blocked.</p>
+      <button type="button" className="live-primary-action" onClick={()=>void recovery.review()}>Check unresolved operation</button>
+      {recovery.reviewed && <button type="button" className="live-primary-action" onClick={()=>void recovery.review(true)}>Acknowledge manual review</button>}
+    </section>}
+    {recovery.message && <p role="status">{recovery.message}</p>}
+    <SettingsRead restaurantId={restaurantId} getFreshAccess={access.getFreshAccess} fence={recovery}/>
+    <p>Messaging readiness unavailable — provider integration is pending. No messages can be sent here.</p>
+  </>;
+}
+
+function SettingsRead({ restaurantId, getFreshAccess, fence }: { fence:RecoveryFence; restaurantId: string; getFreshAccess: NonNullable<ReturnType<typeof useStaffAccess>>['getFreshAccess'] }) {
   const accessRef = useRef(getFreshAccess);
   useLayoutEffect(() => { accessRef.current = getFreshAccess; }, [getFreshAccess]);
   const [attempt, setAttempt] = useState(0);
@@ -49,7 +136,7 @@ function SettingsRead({ restaurantId, getFreshAccess }: { restaurantId: string; 
     <h2 id="owner-settings-heading">Owner settings</h2>
     {value === null ? <LiveFeedback status="loading" message="Loading restaurant settings…" /> : !value.ok ?
       <LiveFeedback status="unavailable" message={value.error.message} onRetry={() => setAttempt(a => a + 1)} /> :
-      <SettingsForm initial={value.data} />}
+      <SettingsForm initial={value.data} fence={fence} />}
   </section>;
 }
 
@@ -92,7 +179,7 @@ function fieldId(field: string, hourCount: number) {
   if (hour && Number(hour[1]) < hourCount) return `rs50-${({ day: 'day', opens_minute: 'open', closes_minute: 'close' })[hour[2] as 'day' | 'opens_minute' | 'closes_minute']}-${hour[1]}`;
   return field === 'hours' || field.startsWith('hours.') ? (hourCount > 0 ? 'rs50-open-0' : 'rs50-add-hour') : '';
 }
-function SettingsForm({ initial }: { initial: LiveSettings }) {
+function SettingsForm({ initial, fence }: { initial: LiveSettings; fence:RecoveryFence }) {
   const staff = useStaffAccess();
   const [server, setServer] = useState(initial);
   const [draft, setDraft] = useState(() => toDraft(initial));
@@ -109,7 +196,7 @@ function SettingsForm({ initial }: { initial: LiveSettings }) {
   function change(next: Draft) { setDraft(next); staff?.setDraftDirty(true); setSubmitted(false); setErrors([]); setStatus(''); }
   function updateHour(index: number, value: HoursDraft) { change({ ...draft, hours: draft.hours.map((h, i) => i === index ? value : h) }); }
   async function save() {
-    if (!staff || busy.current || recovery !== 'none' || denied) return;
+    if (!staff || busy.current || recovery !== 'none' || denied || fence.blocked) return;
     setSubmitted(false); setStatus('');
     const visibleErrors = validate(draft);
     if (visibleErrors.length) { setErrors(visibleErrors); setErrorEpoch(n => n + 1); setSubmitted(true); return; }
@@ -119,14 +206,17 @@ function SettingsForm({ initial }: { initial: LiveSettings }) {
     if (!signal || signal.aborted) return;
     busy.current = true; setPending(true); staff.setDraftDirty(true);
     try {
+      const marker=await fence.begin('settings',server.id,server.version);
+      if(!marker || signal.aborted) {setStatus('Unable to secure the operation recovery record. No save sent.');return;}
       const result = await api.updateSettings(server.id, staff.getFreshAccess, input, signal);
       if (signal.aborted) return;
       if (result.ok) {
         const expected = server.version + (sameSettings(server, input) ? 0 : 1);
         if (!sameSettings(result.data, input) || result.data.version !== expected) { setRecovery('uncertain'); setStatus('Save response did not match the submitted settings. Check the latest server state.'); }
-        else { setServer(result.data); setDraft(toDraft(result.data)); setStatus('Settings saved.'); staff.setDraftDirty(false); }
+        else { if(!fence.finish(marker)) {setRecovery('uncertain');setStatus('Save acknowledged, recovery record requires review.');return;} setServer(result.data); setDraft(toDraft(result.data)); setStatus('Settings saved.'); staff.setDraftDirty(false); }
       }
       else if (result.error.kind === 'uncertain') { setRecovery('uncertain'); setStatus('Save outcome uncertain. Check the latest server state before making another change.'); }
+      else if (!fence.finish(marker)) {setRecovery('uncertain');setStatus('Recovery record requires review.');}
       else if (result.error.code === 'version_conflict') { setRecovery('conflict'); setStatus('Settings changed since review. Your draft is preserved. Review the latest server state.'); }
       else if (['staff_auth_required', 'permission_denied'].includes(result.error.code)) { setDenied(true); }
       else { setErrors(result.error.fields.length ? result.error.fields.map(field => ({ field_id: fieldId(field, draft.hours.length), message: result.error.message })) : [{ field_id: '', message: result.error.message }]); setErrorEpoch(n => n + 1); setSubmitted(true); }
@@ -170,7 +260,7 @@ function SettingsForm({ initial }: { initial: LiveSettings }) {
       <p role="status">{status}</p>
       {recovery === 'review' && <section aria-label="Latest server settings"><h3>Latest server version {server.version}</h3><p>{server.name} · {server.brandLabel} · {server.isOpen ? 'Open' : 'Closed'}</p><ul>{server.hours.map((h, i) => <li key={i}>{days[h.day - 1]} {clock(h.opensMinute)}–{clock(h.closesMinute)}</li>)}</ul><button className="live-primary-action" type="button" onClick={() => { setRecovery('none'); setStatus('Draft ready for review. Save explicitly to apply it.'); }}>Keep draft and review</button></section>}
       {(recovery === 'conflict' || recovery === 'uncertain') && <button type="button" className="live-primary-action" disabled={pending} onClick={() => void review()}>Check latest settings</button>}
-      <LiveSaveButton pending={pending} uncertain={recovery === 'uncertain'} disabled={recovery !== 'none'}>Save settings</LiveSaveButton>
+      <LiveSaveButton pending={pending} uncertain={recovery === 'uncertain'} disabled={recovery !== 'none' || fence.blocked}>Save settings</LiveSaveButton>
     </form>
   </>;
 }

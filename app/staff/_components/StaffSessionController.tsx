@@ -23,6 +23,7 @@ const StaffSessionContext = createContext<StaffSession>(unavailableSession);
 const StaffAccessContext = createContext<{
   getFreshAccess: () => Promise<{ token: string; restaurantId: string; signal: AbortSignal } | null>;
   setDraftDirty: (dirty: boolean) => void;
+  actorId: string;
 } | null>(null);
 
 export function useStaffSession(): StaffSession {
@@ -57,18 +58,18 @@ function StaffProviderStatus({ loading = false }: { loading?: boolean }) {
   );
 }
 
-export function StaffSessionController({ signIn, children }: { signIn: ReactNode; children?: ReactNode }) {
+export function StaffSessionController({ signIn, children, requestedRestaurant }: { signIn: ReactNode; children?: ReactNode; requestedRestaurant?: string }) {
   return (
     <>
       <ClerkLoading><StaffProviderStatus loading /></ClerkLoading>
       <ClerkFailed><StaffProviderStatus /></ClerkFailed>
       <ClerkDegraded><StaffProviderStatus /></ClerkDegraded>
-      <ClerkLoaded><StaffIdentity signIn={signIn}>{children}</StaffIdentity></ClerkLoaded>
+      <ClerkLoaded><StaffIdentity signIn={signIn} requestedRestaurant={requestedRestaurant}>{children}</StaffIdentity></ClerkLoaded>
     </>
   );
 }
 
-function StaffIdentity({ signIn, children }: { signIn: ReactNode; children?: ReactNode }) {
+function StaffIdentity({ signIn, children, requestedRestaurant }: { signIn: ReactNode; children?: ReactNode; requestedRestaurant?: string }) {
   const clerk = useClerk();
   const { isLoaded, isSignedIn, session } = useSession();
   const [logout, setLogout] = useState<'idle' | 'pending' | 'failed'>('idle');
@@ -134,7 +135,7 @@ function StaffIdentity({ signIn, children }: { signIn: ReactNode; children?: Rea
   }
 
   return (
-    <StaffSelection key={sessionId + ':' + userId} getToken={getToken} onSignOut={signOut}>
+    <StaffSelection key={sessionId + ':' + userId} getToken={getToken} onSignOut={signOut} actorId={userId} requestedRestaurant={requestedRestaurant}>
       {children}
     </StaffSelection>
   );
@@ -142,20 +143,22 @@ function StaffIdentity({ signIn, children }: { signIn: ReactNode; children?: Rea
 
 type TokenLoader = (signal: AbortSignal) => Promise<string | null>;
 
-function StaffSelection({ getToken, onSignOut, children }: {
+function StaffSelection({ getToken, onSignOut, children, actorId, requestedRestaurant }: {
+  actorId: string; requestedRestaurant?: string;
   getToken: TokenLoader;
   onSignOut: () => void;
   children: ReactNode;
 }) {
   const [attempt, setAttempt] = useState(0);
   return (
-    <StaffMembershipLoad key={attempt} getToken={getToken} onSignOut={onSignOut} onRetry={() => setAttempt((value) => value + 1)}>
+    <StaffMembershipLoad key={attempt} getToken={getToken} actorId={actorId} requestedRestaurant={requestedRestaurant} onSignOut={onSignOut} onRetry={() => setAttempt((value) => value + 1)}>
       {children}
     </StaffMembershipLoad>
   );
 }
 
-function StaffMembershipLoad({ getToken, onSignOut, onRetry, children }: {
+function StaffMembershipLoad({ getToken, onSignOut, onRetry, children, actorId, requestedRestaurant }: {
+  actorId: string; requestedRestaurant?: string;
   getToken: TokenLoader;
   onSignOut: () => void;
   onRetry: () => void;
@@ -171,21 +174,29 @@ function StaffMembershipLoad({ getToken, onSignOut, onRetry, children }: {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
     void loadStaffSelection(initial, () => tokenLoader.current(signal), signal).then((completed) => {
       if (controller.signal.aborted) return;
-      setState((current) => applyStaffSelectionLoad(current,
-        completed ?? failStaffMemberships(initial, initial.generation, 'unavailable')));
+      setState((current) => {
+        const loaded=applyStaffSelectionLoad(current, completed ?? failStaffMemberships(initial, initial.generation, 'unavailable'));
+        return requestedRestaurant && loaded.view==='choose' ? chooseStaffRestaurant(loaded,requestedRestaurant) : loaded;
+      });
     });
     return () => controller.abort();
-  }, [initial]);
+  }, [initial, requestedRestaurant]);
 
   const session = projectStaffSelection(state);
   return (
     <StaffSessionContext.Provider value={session}>
       <StaffSelectionPanel
         state={staffSelectionView(state)}
-        onChoose={(id, discard) => setState((current) => chooseStaffRestaurant(current, id, discard))}
+        onChoose={(id, discard) => {
+          const next=chooseStaffRestaurant(state,id,discard);
+          if(next===state) return;
+          if(requestedRestaurant && id!==requestedRestaurant) window.location.assign('/staff/'+encodeURIComponent(id)+'/settings');
+          else setState(next);
+        }}
+        settingsRoute={requestedRestaurant!==undefined}
         onRetry={onRetry} onSignOut={onSignOut} signedIn signIn={null}
         workspace={session.status === 'ready' ? (
-          <StaffWorkspace restaurantId={session.restaurantId} getToken={getToken}
+          <StaffWorkspace restaurantId={session.restaurantId} actorId={actorId} getToken={getToken}
             setDraftDirty={(dirty) => setState((current) => setStaffDraftDirty(current, state.scopeKey, dirty))}>
             {children}
           </StaffWorkspace>
@@ -195,7 +206,8 @@ function StaffMembershipLoad({ getToken, onSignOut, onRetry, children }: {
   );
 }
 
-function StaffWorkspace({ restaurantId, getToken, setDraftDirty, children }: {
+function StaffWorkspace({ restaurantId, getToken, setDraftDirty, children, actorId }: {
+  actorId: string;
   restaurantId: string;
   getToken: TokenLoader;
   setDraftDirty: (dirty: boolean) => void;
@@ -218,5 +230,5 @@ function StaffWorkspace({ restaurantId, getToken, setDraftDirty, children }: {
     return token && !signal.aborted ? { token, restaurantId, signal } : null;
   }
 
-  return <StaffAccessContext.Provider value={{ getFreshAccess, setDraftDirty }}>{children}</StaffAccessContext.Provider>;
+  return <StaffAccessContext.Provider value={{ getFreshAccess, setDraftDirty, actorId }}>{children}</StaffAccessContext.Provider>;
 }

@@ -18,6 +18,7 @@ type Props = {
   signedIn?: boolean;
   signIn: ReactNode;
   workspace: ReactNode;
+  settingsRoute?: boolean;
 };
 
 /**
@@ -27,7 +28,7 @@ export function StaffSelectionPanel(props: Props) {
   return <StaffSelectionPanelContent key={props.state.generation} {...props} />;
 }
 
-function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signedIn, signIn, workspace }: Props) {
+function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signedIn, signIn, workspace, settingsRoute }: Props) {
   const [pending, setPending] = useState<{ restaurantId: string; scopeKey: number } | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -100,7 +101,7 @@ function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signe
         )}
         {pendingSelection && (
           <div role="group" aria-label="Unsaved changes warning" style={{ padding: '0.75rem', marginBlock: '1rem' }}>
-            <p className="live-status-warning">Switching restaurants will discard unsaved changes in this workspace.</p>
+            <p className="live-status-warning">Switching restaurants will discard unsaved changes in this workspace. Unresolved saves remain protected.</p>
             <button ref={cancelRef} type="button" className="live-primary-action" onClick={cancelSwitch}>Keep editing</button>
             <button type="button" className="live-primary-action" onClick={confirmSwitch}>Discard changes and switch</button>
           </div>
@@ -112,7 +113,7 @@ function StaffSelectionPanelContent({ state, onChoose, onRetry, onSignOut, signe
       {state.view === 'workspace' && state.restaurantId !== null && state.activeRole !== null && (
         <div key={state.scopeKey}>
           <p role="status" aria-label="Selected restaurant workspace">{state.restaurantId} · {roleLabel[state.activeRole]}</p>
-          <LiveShell restaurant={state.restaurantId} role={state.activeRole}>{workspace}</LiveShell>
+          <LiveShell restaurant={state.restaurantId} role={state.activeRole} settingsRoute={settingsRoute}>{workspace}</LiveShell>
         </div>
       )}
     </section>
