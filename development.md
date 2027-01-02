@@ -1105,7 +1105,7 @@ Full inputs, SQL/DTOs, security and migration rules, baseline evidence and defin
 
 ### RS-40 · Build live role shells and stable accessible feedback
 
-**Planned.** Implementation. Entry gates: RF-05, RS-01, RS-08, RS-12, RS-39. Manager confirms provider acceptance and grants one owner the listed write scope before dispatch.
+**Synthetic implementation accepted** via [PR #115](https://github.com/anmolsansi/OrderlyApp/pull/115) at `3ba5cfd533b23258456b866d860973d10f785975`; [integrated CI 53257186378](https://github.com/anmolsansi/OrderlyApp/actions/runs/53257186378) 7/7. [Evidence and scope](docs/qa/rs40-execution-and-handoff.md). CON-40 NOT FROZEN; downstream dispatch not authorized. Original entry gates: RF-05, RS-01, RS-08, RS-12, RS-39. Manager confirms provider acceptance and grants one owner the listed write scope before dispatch.
 
 ##### First check
 
@@ -5264,3 +5264,8 @@ These links restore legacy `development.md#...` fragments that previously pointe
 <a id="proposed-sequence"></a> [proposed-sequence](https://github.com/anmolsansi/OrderlyApp/blob/504e8b54c2b9db9385e7fa49f08fb46af288404c/development.md#proposed-sequence)  
 <a id="readiness-and-release-gates"></a> [readiness-and-release-gates](https://github.com/anmolsansi/OrderlyApp/blob/504e8b54c2b9db9385e7fa49f08fb46af288404c/development.md#readiness-and-release-gates)  
 <a id="scope-and-decisions"></a> [scope-and-decisions](https://github.com/anmolsansi/OrderlyApp/blob/504e8b54c2b9db9385e7fa49f08fb46af288404c/development.md#scope-and-decisions)
+
+
+## RS-40 post-checkpoint owner decision and scoped acceptance — 2027-01-02
+
+Owner accepted Cycle 02 PASS and CON-12 scoped provider handoff, then authorized exact-version CON-08 handoff to RS-40 only and necessary theme-header/workspace scope expansion ([issue #92 decision](https://github.com/anmolsansi/OrderlyApp/issues/92#issuecomment-8289623956)). This narrow exception expires with RS-40 completion and does not renew the Cycle 02 blanket exception. [RS-40 evidence](docs/qa/rs40-execution-and-handoff.md) records source, candidate and integrated CI, same-session review and remaining gates. CON-40 and affected Cycle 02 contracts NOT FROZEN; no downstream or hosted approval. RS-40 is the first scoped implementation acceptance of the next cycle; no new comprehensive independent checkpoint claimed.
