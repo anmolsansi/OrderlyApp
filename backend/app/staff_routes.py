@@ -244,7 +244,13 @@ async def update_restaurant_table(rid: str, table_id: str, request: Request, res
     response.headers["Cache-Control"] = "no-store"
     return table
 
-@router.get("/restaurants/{rid}/offers", response_model=Offers)
+@router.get("/restaurants/{rid}/offers", response_model=Offers,
+            openapi_extra={"parameters": [
+                {"name": "limit", "in": "query", "required": False,
+                 "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+                {"name": "cursor", "in": "query", "required": False,
+                 "schema": {"type": "string", "maxLength": 2048}},
+            ]})
 def restaurant_offers(rid: str, request: Request, response: Response,
                       principal: StaffPrincipal = Depends(staff_principal)):
     response.headers["Cache-Control"] = "no-store"

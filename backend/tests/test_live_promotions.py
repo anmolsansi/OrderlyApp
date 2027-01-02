@@ -238,3 +238,29 @@ def test_invalid_http_does_not_write(client, auth, tenants, postgres_database_ur
     before = state(postgres_database_url, rid)
     error(client.put(path(rid, oid), headers=auth(tenants["owner"]), json=body() | patch), 422, "invalid_input", [field])
     assert state(postgres_database_url, rid) == before
+
+
+def test_ordering_and_index_across_start_times(client, auth, tenants, postgres_database_url):
+    rid, h = tenants["a"], auth(tenants["owner"])
+    early, later = str(uuid4()), str(uuid4())
+    assert client.put(path(rid, early), headers=h, json=body(code="EARLY")).status_code == 201
+    assert client.put(path(rid, later), headers=h, json=body(code="LATER",
+        starts_at="2026-10-11T09:30:00Z")).status_code == 201
+    first = client.get(path(rid), headers=h, params={"limit": 1}).json()
+    assert first["offers"][0]["id"] == later
+    second = client.get(path(rid), headers=h, params={"limit": 1, "cursor": first["next_cursor"]}).json()
+    assert second["offers"][0]["id"] == early and second["next_cursor"] is None
+    with psycopg.connect(postgres_database_url) as admin:
+        definition = admin.execute("SELECT indexdef FROM pg_indexes WHERE indexname='live_offers_restaurant_start_id'").fetchone()[0]
+        assert "(restaurant_id, starts_at DESC, id)" in definition
+
+
+def test_oversized_duplicate_body_and_disabled_entrypoint(client, auth, tenants, postgres_database_url, monkeypatch):
+    rid, oid = tenants["a"], str(uuid4())
+    h = auth(tenants["owner"])
+    before = state(postgres_database_url, rid)
+    error(client.put(path(rid, oid), headers=h, content="x"*65537), 422, "invalid_input", ["body"])
+    error(client.put(path(rid, oid), headers=h, content='{"code":"ABC","code":"DEF"}'), 422, "invalid_input", ["body"])
+    monkeypatch.setenv("ORDERLY_LIVE_ENABLED", "0")
+    error(client.put(path(rid, oid), headers=h, json=body()), 503, "storage_unavailable")
+    assert state(postgres_database_url, rid) == before
