@@ -32,6 +32,8 @@ Never commit credentials, tokens, private environment files or personal data. Re
 
 ## Review and conduct
 
+Follow the [engineering review governance](docs/review-governance.md) for maintainers’ exact-revision review and acceptance gates. No paid review service is required.
+
 Be respectful and constructive. Respond to review feedback and keep pull requests small enough to review. Maintainers may request changes or decline proposals that do not fit the project.
 
 ## Licensing

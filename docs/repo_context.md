@@ -251,7 +251,7 @@ The PR must not merge with required CI failures.
 
 ## Historical assessment
 
-The initial repository assessment remains under [`docs/audit-2026-10-04`](audit-2026-10-04/). It is historical evidence, not a description of the post-ST-01 stabilization architecture. The local graph report remains at [`graphify-out/GRAPH_REPORT.md`](../graphify-out/GRAPH_REPORT.md).
+The initial repository assessment remains under [`docs/audit-2026-10-04`](audit-2026-10-04/). It is historical evidence, not a description of the post-ST-01 stabilization architecture. The local graph report remains at [`graphify-out/GRAPH_REPORT.md`](../graphify-out/GRAPH_REPORT.md) as historical evidence only. Current review requirements are in [engineering review governance](review-governance.md).
 
 ---
 
