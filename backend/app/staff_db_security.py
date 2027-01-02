@@ -11,9 +11,9 @@ def assert_staff_runtime_role(conn):
           AND NOT has_database_privilege(current_user, current_database(), 'CREATE')
           AND NOT EXISTS (SELECT 1 FROM pg_database d WHERE d.datname = current_database() AND d.datdba = r.oid)
           AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                          WHERE n.nspname = 'public' AND c.relname IN ('live_membership_audit', 'live_restaurants', 'restaurants', 'menu_items', 'live_menu_items', 'live_tables') AND c.relowner = r.oid)
+                          WHERE n.nspname = 'public' AND c.relname IN ('live_membership_audit', 'live_restaurants', 'restaurants', 'menu_items', 'live_menu_items', 'live_tables', 'live_offers', 'live_offer_audit', 'live_redemptions') AND c.relowner = r.oid)
           AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                          WHERE n.nspname = 'public' AND p.proname = 'live_reject_history_mutation' AND p.proowner = r.oid)
+                          WHERE n.nspname = 'public' AND p.proname IN ('live_reject_history_mutation', 'live_check_offer_version') AND p.proowner = r.oid)
           AND NOT has_table_privilege(current_user, 'public.live_membership_audit', 'DELETE,TRUNCATE,TRIGGER')
           AND NOT has_any_column_privilege(current_user, 'public.live_membership_audit', 'UPDATE')
           AND has_table_privilege(current_user, 'public.live_membership_audit', 'INSERT')
@@ -102,6 +102,28 @@ def assert_staff_runtime_role(conn):
                       AND has_column_privilege(current_user, a.attrelid, a.attnum, 'INSERT'))
                   OR (a.attname NOT IN ('label','active','version')
                       AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')))
+          )
+
+          -- CON-16: offers are read and edited; the runtime cannot alter identity,
+          -- consumption or redemption history. Audit permits only explicit INSERT.
+          AND has_table_privilege(current_user, 'public.live_offers', 'SELECT')
+          AND NOT has_table_privilege(current_user, 'public.live_offers', 'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES,SELECT WITH GRANT OPTION')
+          AND NOT has_any_column_privilege(current_user, 'public.live_offers', 'REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
+          AND NOT has_table_privilege(current_user, 'public.live_redemptions', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+          AND NOT has_any_column_privilege(current_user, 'public.live_redemptions', 'SELECT,INSERT,UPDATE,REFERENCES')
+          AND NOT has_table_privilege(current_user, 'public.live_offer_audit', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+          AND NOT has_any_column_privilege(current_user, 'public.live_offer_audit', 'SELECT,UPDATE,REFERENCES,INSERT WITH GRANT OPTION')
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_attribute a
+              WHERE a.attnum > 0 AND NOT a.attisdropped AND (
+                  (a.attrelid = 'public.live_offers'::regclass AND (
+                      has_column_privilege(current_user, a.attrelid, a.attnum, 'INSERT')
+                          <> (a.attname IN ('restaurant_id','id','code','starts_at','ends_at','min_subtotal_minor','percent_bps','max_discount_minor','max_redemptions','active'))
+                      OR has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
+                          <> (a.attname IN ('version','code','starts_at','ends_at','min_subtotal_minor','percent_bps','max_discount_minor','max_redemptions','active'))))
+                  OR (a.attrelid = 'public.live_offer_audit'::regclass AND
+                      has_column_privilege(current_user, a.attrelid, a.attnum, 'INSERT')
+                          <> (a.attname IN ('restaurant_id','offer_id','version','actor'))))
           )
           AS safe
         FROM pg_roles r WHERE r.rolname = current_user
