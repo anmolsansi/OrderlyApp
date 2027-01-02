@@ -1157,7 +1157,7 @@ Full inputs, SQL/DTOs, security and migration rules, baseline evidence and defin
 
 ### RS-13 · Serve a scoped live menu and current availability
 
-**Planned.** Implementation. Entry gates: RF-05, RS-01, RS-06, RS-10, RS-12. Manager confirms provider acceptance and grants one owner the listed write scope before dispatch.
+**Scoped synthetic provider accepted (NOT FROZEN).** [PR #117](https://github.com/anmolsansi/OrderlyApp/pull/117), integrated `d470265a50eca28242c0eab921e1d21b1bd83007`, [CI 53260661488](https://github.com/anmolsansi/OrderlyApp/actions/runs/53260661488) 7/7. [Execution and handoff](docs/qa/rs13-execution-and-handoff.md). Owner-authorized narrow CON-10/12 provider handoff and discovery configuration; no downstream runtime dispatch.
 
 ##### First check
 
@@ -5269,3 +5269,8 @@ These links restore legacy `development.md#...` fragments that previously pointe
 ## RS-40 post-checkpoint owner decision and scoped acceptance — 2027-01-02
 
 Owner accepted Cycle 02 PASS and CON-12 scoped provider handoff, then authorized exact-version CON-08 handoff to RS-40 only and necessary theme-header/workspace scope expansion ([issue #92 decision](https://github.com/anmolsansi/OrderlyApp/issues/92#issuecomment-8289623956)). This narrow exception expires with RS-40 completion and does not renew the Cycle 02 blanket exception. [RS-40 evidence](docs/qa/rs40-execution-and-handoff.md) records source, candidate and integrated CI, same-session review and remaining gates. CON-40 and affected Cycle 02 contracts NOT FROZEN; no downstream or hosted approval. RS-40 is the first scoped implementation acceptance of the next cycle; no new comprehensive independent checkpoint claimed.
+
+
+## RS-13 scoped synthetic catalog acceptance — 2027-01-02
+
+Owner authorized CON-10/12 handoff to RS-13 only and explicit default-deny discovery ([decision](https://github.com/anmolsansi/OrderlyApp/issues/92#issuecomment-8300753343)). RS-13 provider accepted at `d470265a50eca28242c0eab921e1d21b1bd83007` (PR #117), [CI 53260661488](https://github.com/anmolsansi/OrderlyApp/actions/runs/53260661488) 7/7. [Evidence](docs/qa/rs13-execution-and-handoff.md). Second scoped implementation acceptance after Cycle 02; no new independent checkpoint or formal freeze. Input exception expires on completion; CON-13 NOT FROZEN and downstream dispatch not authorized. All hosted/commercial gates remain.
