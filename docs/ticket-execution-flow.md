@@ -715,12 +715,12 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 
 **Evidence:** [RS-40 execution and handoff](qa/rs40-execution-and-handoff.md), PR #115, integrated `3ba5cfd533b23258456b866d860973d10f785975`, CI 53257186378 7/7. All checked only for RS-40 synthetic scope. CON-40 explicitly not released to downstream consumers; formal freeze and actual consumer evidence pending.
 
-**Then:** [RS-13](#run-rs-13) is next in serial order only when applicable provider/freeze and owner entry gates permit dispatch; not started.
+**Then:** [RS-13](#run-rs-13) scoped synthetic provider acceptance is complete; see the evidence below. Formal freeze and downstream runtime dispatch remain pending.
 
 <a id="run-rs-13"></a>
 #### Step 20 — RS-13: Serve a scoped live menu and current availability
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-13.md). **Status:** Not completed.
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-13.md). **Status:** Scoped synthetic provider acceptance COMPLETE; CON-13 NOT FROZEN, no downstream runtime dispatch.
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-06, RS-10, RS-12
 
