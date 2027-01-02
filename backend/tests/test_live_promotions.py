@@ -1,0 +1,177 @@
+"""RS-16 synthetic contract and actual restricted-login PostgreSQL proof."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+from uuid import uuid4
+import json
+
+import psycopg
+from psycopg import sql
+from psycopg.rows import dict_row
+from psycopg.conninfo import conninfo_to_dict
+import pytest
+from pydantic import ValidationError
+
+from test_staff_memberships import auth, client, error, staff_runtime_url, tenants
+from app import live_promotions as offers
+from app.staff_db_security import assert_staff_runtime_role
+from scripts.configure_staff_runtime import grant_staff_runtime
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def path(rid, oid=None):
+    base = f"/v1/live/staff/restaurants/{rid}/offers"
+    return base if oid is None else f"{base}/{oid}"
+
+
+def body(version=0, code="demo-10", **changes):
+    return dict(expected_version=version, code=code, starts_at="2026-10-11T09:00:00+00:00",
+                ends_at="2026-10-11T10:00:00+00:00", min_subtotal_minor=100, percent_bps=1000,
+                max_discount_minor=200, max_redemptions=50, active=False) | changes
+
+
+def state(database, rid):
+    with psycopg.connect(database, row_factory=dict_row) as conn:
+        return (conn.execute("SELECT * FROM live_offers WHERE restaurant_id=%s ORDER BY id", (rid,)).fetchall(),
+                conn.execute("SELECT * FROM live_offer_audit WHERE restaurant_id=%s ORDER BY offer_id, version", (rid,)).fetchall(),
+                conn.execute("SELECT * FROM live_redemptions WHERE restaurant_id=%s ORDER BY order_id", (rid,)).fetchall())
+
+
+def test_contract_fixture():
+    fixture = json.loads((ROOT / "tests/fixtures/restaurant-service/v1.json").read_text())
+    record = fixture["contracts"]["CON-16"]
+    wire = next(x for x in fixture["wire_cases"] if x["contract"] == "CON-16")
+    assert offers.Offer.model_validate(record["positive"]["payload"]).model_dump() == wire["response"]
+    assert offers.OfferUpdate.model_validate(wire["request"]).model_dump() == body(1, "DEMO-10")
+    assert offers.Offers(offers=[], next_cursor=None).model_dump() == {"offers": [], "next_cursor": None}
+    for case in record["negative"]:
+        if case["name"] == "foreign_restaurant":
+            assert case["expected_status"] == 404
+        else:
+            with pytest.raises(ValidationError):
+                offers.OfferUpdate.model_validate(body() | {case["path"]: case["value"]})
+
+
+@pytest.mark.parametrize("patch", [
+    {"code": "ßAA"}, {"code": "abc "}, {"code": "a_b"}, {"code": "ab"}, {"code": "x"*33},
+    {"starts_at": "2026-10-11"}, {"starts_at": "2026-10-11T09:00:00+05:30"},
+    {"starts_at": 1}, {"ends_at": "2026-10-11T09:00:00Z"}, {"ends_at": "2026-02-30T10:00:00Z"},
+    {"percent_bps": 0}, {"percent_bps": 10001}, {"percent_bps": 1.1},
+    {"max_discount_minor": 0}, {"max_discount_minor": True}, {"max_discount_minor": "10"},
+    {"min_subtotal_minor": -1}, {"min_subtotal_minor": 2147483648}, {"max_redemptions": 0},
+    {"max_redemptions": 2147483648}, {"expected_version": True}, {"expected_version": -1},
+    {"expected_version": offers.MAX_VERSION + 1}, {"active": 1}, {"consumed": 0},
+])
+def test_strict_validation(patch):
+    with pytest.raises(ValidationError):
+        offers.OfferUpdate.model_validate(body() | patch)
+
+
+def test_create_update_counter_and_noop(client, auth, tenants, postgres_database_url):
+    rid, oid = tenants["a"], str(uuid4())
+    h = auth(tenants["owner"])
+    created = client.put(path(rid, oid), headers=h, json=body())
+    assert created.status_code == 201, created.text
+    expected = body(0, "DEMO-10")
+    del expected["expected_version"]
+    expected.update(id=oid, restaurant_id=rid, version=1, consumed=0)
+    assert created.json() == expected
+    assert client.get(path(rid, oid), headers=h).json() == expected
+    assert client.put(path(rid, oid), headers=h, json=body(1)).json() == expected
+    # Model consumption using the isolated administrative fixture, not the runtime.
+    with psycopg.connect(postgres_database_url) as conn:
+        conn.execute("UPDATE live_offers SET consumed=4 WHERE restaurant_id=%s AND id=%s", (rid, oid))
+    before = state(postgres_database_url, rid)
+    error(client.put(path(rid, oid), headers=h, json=body(1, max_redemptions=3)), 422, "invalid_input", ["max_redemptions"])
+    error(client.put(path(rid, oid), headers=h, json=body(0)), 409, "version_conflict", ["expected_version"])
+    assert state(postgres_database_url, rid) == before
+    edited = client.put(path(rid, oid), headers=h, json=body(1, max_redemptions=4, active=True))
+    assert edited.status_code == 200, edited.text
+    assert edited.json() == expected | {"version": 2, "consumed": 4, "max_redemptions": 4, "active": True}
+    assert [x["version"] for x in state(postgres_database_url, rid)[1]] == [1, 2]
+
+
+def test_tenant_denials_duplicate_and_revoke(client, auth, tenants, postgres_database_url):
+    rid, other, oid = tenants["a"], tenants["b"], str(uuid4())
+    h, foreign = auth(tenants["owner"]), auth(tenants["foreign"])
+    assert client.put(path(rid, oid), headers=h, json=body()).status_code == 201
+    before = state(postgres_database_url, rid)
+    error(client.put(path(rid, str(uuid4())), headers=h, json=body(code="DEMO-10")), 409, "code_conflict", ["code"])
+    for headers, status, code in [({}, 401, "staff_auth_required"),
+            (auth(tenants["staff"]), 403, "permission_denied"), (auth(tenants["cashier"]), 403, "permission_denied"),
+            (foreign, 404, "not_found")]:
+        error(client.get(path(rid), headers=headers), status, code)
+        error(client.get(path(rid, oid), headers=headers), status, code)
+        error(client.put(path(rid, oid), headers=headers, json=body(1, active=True)), status, code)
+    error(client.put(path(other, oid), headers=foreign, json=body(1)), 404, "not_found")
+    assert client.put(path(other, oid), headers=foreign, json=body()).status_code == 201
+    with psycopg.connect(postgres_database_url) as conn:
+        conn.execute("UPDATE live_memberships SET active=false WHERE restaurant_id=%s AND clerk_user_id=%s", (rid, tenants["owner"]))
+    error(client.put(path(rid, oid), headers=h, json=body(1)), 404, "not_found")
+    assert state(postgres_database_url, rid) == before
+
+
+def test_keyset_pagination_and_query_validation(client, auth, tenants, postgres_database_url):
+    rid, other = tenants["a"], tenants["b"]
+    h = auth(tenants["owner"])
+    ids = sorted(str(uuid4()) for _ in range(3))
+    for i, oid in enumerate(reversed(ids)):
+        assert client.put(path(rid, oid), headers=h, json=body(code=f"P-{i}")).status_code == 201
+    p1 = client.get(path(rid), params={"limit": 2}, headers=h).json()
+    assert [x["id"] for x in p1["offers"]] == ids[:2]
+    assert p1["next_cursor"]
+    p2 = client.get(path(rid), params={"limit": 2, "cursor": p1["next_cursor"]}, headers=h).json()
+    assert [x["id"] for x in p2["offers"]] == ids[2:] and p2["next_cursor"] is None
+    error(client.get(path(other), params={"cursor": p1["next_cursor"]}, headers=auth(tenants["foreign"])), 422, "invalid_input", ["cursor"])
+    for query, field in [("limit=0","limit"), ("limit=101","limit"), ("limit=1&limit=2","limit"), ("cursor=bad!","cursor"), ("foo=1","foo")]:
+        error(client.get(path(rid)+"?"+query, headers=h), 422, "invalid_input", [field])
+
+
+def test_concurrent_edit_and_duplicate_race(client, auth, tenants, postgres_database_url):
+    rid, oid = tenants["a"], str(uuid4())
+    h = auth(tenants["owner"])
+    assert client.put(path(rid, oid), headers=h, json=body()).status_code == 201
+    def race(paths, bodies):
+        barrier = Barrier(2)
+        def action(i):
+            barrier.wait(timeout=5)
+            return client.put(paths[i], headers=h, json=bodies[i]).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            return sorted(pool.map(action, range(2)))
+    assert race([path(rid,oid)]*2, [body(1, percent_bps=2000), body(1, percent_bps=3000)]) == [200,409]
+    assert race([path(rid,str(uuid4())),path(rid,str(uuid4()))], [body(code="RACE")]*2) == [201,409]
+    rows, audit, _ = state(postgres_database_url, rid)
+    assert len(rows) == 2 and len(audit) == 3
+
+
+def test_privileges_and_failed_audit_roll_back(client, auth, tenants, staff_runtime_url, postgres_database_url):
+    rid, oid = tenants["a"], str(uuid4())
+    h = auth(tenants["owner"])
+    assert client.put(path(rid, oid), headers=h, json=body()).status_code == 201
+    before = state(postgres_database_url, rid)
+    with psycopg.connect(staff_runtime_url, row_factory=dict_row) as conn:
+        assert_staff_runtime_role(conn)
+        for statement in (
+            "UPDATE live_offers SET consumed=1",
+            "UPDATE live_offers SET id=id",
+            "UPDATE live_offers SET restaurant_id=restaurant_id",
+            "DELETE FROM live_offers",
+            "TRUNCATE live_offers",
+            "SELECT * FROM live_redemptions",
+            "DELETE FROM live_offer_audit",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                conn.execute(statement)
+    assert state(postgres_database_url, rid) == before
+    role = sql.Identifier(conninfo_to_dict(staff_runtime_url)["user"])
+    with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+        admin.execute(sql.SQL("GRANT UPDATE (consumed) ON live_offers TO {}").format(role))
+    error(client.put(path(rid, oid), headers=h, json=body(1, active=True)), 503, "storage_unavailable")
+    with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
+        grant_staff_runtime(admin, conninfo_to_dict(staff_runtime_url)["user"])
+        # Inject a collision at the future audit version to prove mutation rollback.
+        admin.execute("INSERT INTO live_offer_audit(restaurant_id,offer_id,version,actor) VALUES (%s,%s,2,'synthetic-failure')", (rid, oid))
+    before = state(postgres_database_url, rid)
+    error(client.put(path(rid, oid), headers=h, json=body(1, active=True)), 503, "storage_unavailable")
+    assert state(postgres_database_url, rid) == before
