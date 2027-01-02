@@ -90,7 +90,7 @@ function fieldId(field: string, hourCount: number) {
   if (field === 'is_open') return 'rs50-isOpen';
   const hour = /^hours(?:\.|\[)(\d+)\]?\.(day|opens_minute|closes_minute)$/.exec(field);
   if (hour && Number(hour[1]) < hourCount) return `rs50-${({ day: 'day', opens_minute: 'open', closes_minute: 'close' })[hour[2] as 'day' | 'opens_minute' | 'closes_minute']}-${hour[1]}`;
-  return field === 'hours' || field.startsWith('hours.') ? 'rs50-add-hour' : '';
+  return field === 'hours' || field.startsWith('hours.') ? (hourCount > 0 ? 'rs50-open-0' : 'rs50-add-hour') : '';
 }
 function SettingsForm({ initial }: { initial: LiveSettings }) {
   const staff = useStaffAccess();

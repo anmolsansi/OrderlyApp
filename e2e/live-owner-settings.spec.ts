@@ -107,3 +107,24 @@ test('settings draft survives a stale version and requires explicit review befor
   await expect(page.getByText('Settings saved.')).toBeVisible();
   expect(versions).toEqual([1, 2]);
 });
+
+test('shape-valid but mismatched save acknowledgement preserves draft and blocks another write', async ({ page }) => {
+  let writes = 0;
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: settings });
+    writes++;
+    return route.fulfill({ json: { ...settings, version: 2 } });
+  });
+  await mount(page, [{ restaurant_id: 'r-demo', role: 'owner', version: 1 }]);
+  await page.getByRole('button', { name: 'r-demo (Owner)' }).click();
+  const name = page.getByRole('textbox', { name: 'Restaurant name' });
+  await name.fill('New draft');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Save response did not match the submitted settings.', { exact: false })).toBeVisible();
+  await expect(name).toHaveValue('New draft');
+  await expect(page.getByText('Settings saved.')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Check original action' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Check latest settings' }).click();
+  await expect(page.getByText('The original outcome is still uncertain.', { exact: false })).toBeVisible();
+  expect(writes).toBe(1);
+});
