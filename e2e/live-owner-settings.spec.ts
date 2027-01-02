@@ -66,3 +66,44 @@ test('owner read uses fresh bearer and rejects a foreign response', async ({ pag
   await expect(page.getByText('Synthetic Restaurant')).toBeVisible();
   expect(requests).toBe(2);
 });
+
+test('settings draft survives a stale version and requires explicit review before another PUT', async ({ page }) => {
+  let current = settings;
+  let puts = 0;
+  const versions: number[] = [];
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: current });
+    expect(route.request().method()).toBe('PUT');
+    const body = route.request().postDataJSON();
+    expect(body).not.toHaveProperty('ordering_enabled');
+    expect(body).not.toHaveProperty('secret');
+    versions.push(body.expected_version);
+    puts++;
+    if (puts === 1) {
+      current = { ...current, version: 2, brand_label: 'Server brand' };
+      return route.fulfill({ status: 409, json: { error: { code: 'version_conflict', message: 'Changed since review', fields: ['expected_version'], request_id: 'synthetic-conflict' } } });
+    }
+    current = { ...current, name: body.name, brand_label: body.brand_label, hours: body.hours, is_open: body.is_open, version: 3 };
+    return route.fulfill({ json: current });
+  });
+  await mount(page, [{ restaurant_id: 'r-demo', role: 'owner', version: 1 }]);
+  await page.getByRole('button', { name: 'r-demo (Owner)' }).click();
+  const name = page.getByRole('textbox', { name: 'Restaurant name' });
+  await expect(name).toHaveValue('Synthetic Restaurant');
+  await name.fill('');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByRole('region', { name: 'Check the following fields' })).toBeFocused();
+  expect(puts).toBe(0);
+  await name.fill('Edited restaurant');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Settings changed since review.', { exact: false })).toBeVisible();
+  await expect(name).toHaveValue('Edited restaurant');
+  await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Check latest settings' }).click();
+  await expect(page.getByRole('region', { name: 'Latest server settings' })).toContainText('Server brand');
+  await expect(name).toHaveValue('Edited restaurant');
+  await page.getByRole('button', { name: 'Keep draft and review' }).click();
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Settings saved.')).toBeVisible();
+  expect(versions).toEqual([1, 2]);
+});
