@@ -3,9 +3,10 @@
 import { SignIn } from '@clerk/nextjs';
 import { StaffSessionController, useStaffAccess, useStaffSession } from '../staff/_components/StaffSessionController';
 import { createLiveApi } from '../../lib/live-api';
-import type { LiveSettings, Result, SettingsUpdate } from '../../lib/live-types';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { LiveSettings, Result, SettingsUpdate, LiveTable, LiveMember, TableUpdate, MemberUpdate } from '../../lib/live-types';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ownerRecoveryKey, recoveryHash, readOwnerRecovery, beginOwnerRecovery, clearOwnerRecovery, type OwnerRecovery, type OwnerOperation } from '../../lib/staff-session';
+import { tableUpdateWire, memberUpdateWire } from '../../lib/live-types';
 import { FormErrors } from './FormErrors';
 import { LiveFeedback, LiveSaveButton } from './LiveShell';
 
@@ -101,6 +102,11 @@ type RecoveryFence=ReturnType<typeof useOwnerRecovery>;
 function OwnerWorkspace({restaurantId}:{restaurantId:string}) {
   const access=useStaffAccess()!;
   const recovery=useOwnerRecovery(restaurantId);
+  const dirty=useRef(new Set<string>());
+  function markDirty(id:string,value:boolean) {
+    if(value) dirty.current.add(id); else dirty.current.delete(id);
+    access.setDraftDirty(dirty.current.size>0);
+  }
   return <>
     {recovery.failure && <p role="alert">Recovery storage unavailable. Writes disabled.</p>}
     {recovery.record && <section aria-label="Unresolved owner action"><p role="status">An owner action is unresolved or in progress. Conflicting writes are blocked.</p>
@@ -108,12 +114,14 @@ function OwnerWorkspace({restaurantId}:{restaurantId:string}) {
       {recovery.reviewed && <button type="button" className="live-primary-action" onClick={()=>void recovery.review(true)}>Acknowledge manual review</button>}
     </section>}
     {recovery.message && <p role="status">{recovery.message}</p>}
-    <SettingsRead restaurantId={restaurantId} getFreshAccess={access.getFreshAccess} fence={recovery}/>
+    <SettingsRead restaurantId={restaurantId} getFreshAccess={access.getFreshAccess} fence={recovery} markDirty={value=>markDirty('settings',value)}/>
+    <OwnerEntitySection rid={restaurantId} operation="table" fence={recovery} markDirty={markDirty}/>
+    <OwnerEntitySection rid={restaurantId} operation="member" fence={recovery} markDirty={markDirty}/>
     <p>Messaging readiness unavailable — provider integration is pending. No messages can be sent here.</p>
   </>;
 }
 
-function SettingsRead({ restaurantId, getFreshAccess, fence }: { fence:RecoveryFence; restaurantId: string; getFreshAccess: NonNullable<ReturnType<typeof useStaffAccess>>['getFreshAccess'] }) {
+function SettingsRead({ restaurantId, getFreshAccess, fence, markDirty }: { markDirty:(dirty:boolean)=>void; fence:RecoveryFence; restaurantId: string; getFreshAccess: NonNullable<ReturnType<typeof useStaffAccess>>['getFreshAccess'] }) {
   const accessRef = useRef(getFreshAccess);
   useLayoutEffect(() => { accessRef.current = getFreshAccess; }, [getFreshAccess]);
   const [attempt, setAttempt] = useState(0);
@@ -136,7 +144,7 @@ function SettingsRead({ restaurantId, getFreshAccess, fence }: { fence:RecoveryF
     <h2 id="owner-settings-heading">Owner settings</h2>
     {value === null ? <LiveFeedback status="loading" message="Loading restaurant settings…" /> : !value.ok ?
       <LiveFeedback status="unavailable" message={value.error.message} onRetry={() => setAttempt(a => a + 1)} /> :
-      <SettingsForm initial={value.data} fence={fence} />}
+      <SettingsForm initial={value.data} fence={fence} markDirty={markDirty} />}
   </section>;
 }
 
@@ -179,7 +187,7 @@ function fieldId(field: string, hourCount: number) {
   if (hour && Number(hour[1]) < hourCount) return `rs50-${({ day: 'day', opens_minute: 'open', closes_minute: 'close' })[hour[2] as 'day' | 'opens_minute' | 'closes_minute']}-${hour[1]}`;
   return field === 'hours' || field.startsWith('hours.') ? (hourCount > 0 ? 'rs50-open-0' : 'rs50-add-hour') : '';
 }
-function SettingsForm({ initial, fence }: { initial: LiveSettings; fence:RecoveryFence }) {
+function SettingsForm({ initial, fence, markDirty }: { initial: LiveSettings; fence:RecoveryFence; markDirty:(dirty:boolean)=>void }) {
   const staff = useStaffAccess();
   const [server, setServer] = useState(initial);
   const [draft, setDraft] = useState(() => toDraft(initial));
@@ -193,7 +201,7 @@ function SettingsForm({ initial, fence }: { initial: LiveSettings; fence:Recover
   const busy = useRef(false);
   const lifecycle = useRef<AbortController | null>(null);
   useLayoutEffect(() => { const controller = new AbortController(); lifecycle.current = controller; return () => controller.abort(); }, []);
-  function change(next: Draft) { setDraft(next); staff?.setDraftDirty(true); setSubmitted(false); setErrors([]); setStatus(''); }
+  function change(next: Draft) { setDraft(next); markDirty(true); setSubmitted(false); setErrors([]); setStatus(''); }
   function updateHour(index: number, value: HoursDraft) { change({ ...draft, hours: draft.hours.map((h, i) => i === index ? value : h) }); }
   async function save() {
     if (!staff || busy.current || recovery !== 'none' || denied || fence.blocked) return;
@@ -204,7 +212,7 @@ function SettingsForm({ initial, fence }: { initial: LiveSettings; fence:Recover
     const input: SettingsUpdate = { name: draft.name, brandLabel: draft.brandLabel, isOpen: draft.isOpen, timezone: server.timezone, expectedVersion: server.version, hours: draft.hours.map(h => ({ day: h.day, opensMinute: minute(h.opens), closesMinute: minute(h.closes) })) };
     const signal = lifecycle.current?.signal;
     if (!signal || signal.aborted) return;
-    busy.current = true; setPending(true); staff.setDraftDirty(true);
+    busy.current = true; setPending(true); markDirty(true);
     try {
       const marker=await fence.begin('settings',server.id,server.version);
       if(!marker || signal.aborted) {setStatus('Unable to secure the operation recovery record. No save sent.');return;}
@@ -213,7 +221,7 @@ function SettingsForm({ initial, fence }: { initial: LiveSettings; fence:Recover
       if (result.ok) {
         const expected = server.version + (sameSettings(server, input) ? 0 : 1);
         if (!sameSettings(result.data, input) || result.data.version !== expected) { setRecovery('uncertain'); setStatus('Save response did not match the submitted settings. Check the latest server state.'); }
-        else { if(!fence.finish(marker)) {setRecovery('uncertain');setStatus('Save acknowledged, recovery record requires review.');return;} setServer(result.data); setDraft(toDraft(result.data)); setStatus('Settings saved.'); staff.setDraftDirty(false); }
+        else { if(!fence.finish(marker)) {setRecovery('uncertain');setStatus('Save acknowledged, recovery record requires review.');return;} setServer(result.data); setDraft(toDraft(result.data)); setStatus('Settings saved.'); markDirty(false); }
       }
       else if (result.error.kind === 'uncertain') { setRecovery('uncertain'); setStatus('Save outcome uncertain. Check the latest server state before making another change.'); }
       else if (!fence.finish(marker)) {setRecovery('uncertain');setStatus('Recovery record requires review.');}
@@ -263,4 +271,138 @@ function SettingsForm({ initial, fence }: { initial: LiveSettings; fence:Recover
       <LiveSaveButton pending={pending} uncertain={recovery === 'uncertain'} disabled={recovery !== 'none' || fence.blocked}>Save settings</LiveSaveButton>
     </form>
   </>;
+}
+
+
+type EntityOperation='table'|'member';
+type Entity=LiveTable|LiveMember;
+type DirtyMarker=(id:string,dirty:boolean)=>void;
+const entityTarget=(row:Entity)=>'id' in row?row.id:row.subject;
+function OwnerEntitySection({rid,operation,fence,markDirty}:{rid:string;operation:EntityOperation;fence:RecoveryFence;markDirty:DirtyMarker}) {
+  const staff=useStaffAccess()!;
+  const accessRef=useRef(staff.getFreshAccess);
+  useLayoutEffect(()=>{accessRef.current=staff.getFreshAccess;},[staff.getFreshAccess]);
+  const [attempt,setAttempt]=useState(0);
+  const [rows,setRows]=useState<Entity[]|null>(null);
+  const [error,setError]=useState('');
+  const [createKey,setCreateKey]=useState(0);
+  const [denied,setDenied]=useState(false);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const get=operation==='table'?api.getTables:api.getMembers;
+    void get(rid,()=>accessRef.current(),controller.signal).then(result=>{
+      if(controller.signal.aborted)return;
+      setLoading(false);
+      if(result.ok){setRows(result.data);setError('');}
+      else {setError(result.error.message);if(['staff_auth_required','permission_denied'].includes(result.error.code)){setDenied(true);setRows(null);}}
+    }).catch(()=>{if(!controller.signal.aborted){setLoading(false);setError('Unable to load records.');}});
+    return()=>controller.abort();
+  },[rid,operation,attempt]);
+  function update(row:Entity,created:boolean) {
+    setRows(current=>[...(current??[]).filter(old=>entityTarget(old)!==entityTarget(row)),row]);
+    if(created)setCreateKey(n=>n+1);
+  }
+  const title=operation==='table'?'Tables':'Staff memberships';
+  return <section aria-label={title} style={{display:'grid',gap:'1rem',minWidth:0}}>
+    <h2>{title}</h2>
+    {loading && <LiveFeedback status="loading" message={'Loading '+title.toLowerCase()+'…'}/>}
+    {error && <LiveFeedback status="unavailable" message={error} onRetry={()=>{setLoading(true);setAttempt(a=>a+1);}}/>}
+    {denied && <p role="status">Owner access denied.</p>}
+    {rows && !denied && <>
+      <button type="button" className="live-primary-action" disabled={fence.blocked||loading} onClick={()=>{setLoading(true);setAttempt(a=>a+1);}}>Refresh {title.toLowerCase()}</button>
+      {rows.length===0 && <p>No {title.toLowerCase()} yet.</p>}
+      {rows.map(row=><EntityEditor key={entityTarget(row)} rid={rid} operation={operation} initial={row} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error}/>)}
+      <EntityEditor key={'new-'+createKey} rid={rid} operation={operation} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error}/>
+    </>}
+  </section>;
+}
+function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavailable}:{listUnavailable:boolean;rid:string;operation:EntityOperation;initial?:Entity;fence:RecoveryFence;markDirty:DirtyMarker;onSaved:(row:Entity,created:boolean)=>void}) {
+  const staff=useStaffAccess()!;
+  const [base,setBase]=useState(initial);
+  const [target,setTarget]=useState(()=>initial?entityTarget(initial):operation==='table'?crypto.randomUUID():'');
+  const [label,setLabel]=useState(initial&&'label' in initial?initial.label:'');
+  const [role,setRole]=useState<LiveMember['role']>(initial&&'role' in initial?initial.role:'order_staff');
+  const [active,setActive]=useState(initial?.active??true);
+  const [confirmed,setConfirmed]=useState(false);
+  const [pending,setPending]=useState(false);
+  const [review,setReview]=useState(false);
+  const [status,setStatus]=useState('');
+  const [denied,setDenied]=useState(false);
+  const [errors,setErrors]=useState<FieldError[]>([]);
+  const [epoch,setEpoch]=useState(0);
+  const lifecycle=useRef<AbortController|null>(null);
+  const busy=useRef(false);
+  const prefix='rs50-'+operation+'-'+useId();
+  useLayoutEffect(()=>{const ctl=new AbortController();lifecycle.current=ctl;return()=>ctl.abort();},[]);
+  function changed(){markDirty(prefix,true);setConfirmed(false);setStatus('');setErrors([]);}
+  function reject(field:string,message:string){setErrors([{field_id:field,message}]);setEpoch(n=>n+1);}
+  const stale=!!initial&&!!base&&initial.version>base.version;
+  async function save() {
+    if(busy.current||fence.blocked||review||denied||stale||listUnavailable)return;
+    const expectedVersion=base?.version??0;
+    let input:TableUpdate|MemberUpdate;
+    try {
+      if(operation==='table') {input={expectedVersion,label,active};tableUpdateWire(input);}
+      else {
+        if(!/^[A-Za-z0-9._~-]{1,256}$/.test(target)||target==='.'||target==='..'){reject(prefix+'-subject','Enter an exact verified Clerk subject.');return;}
+        if(!confirmed){reject(prefix+'-confirm','Confirm the requested membership change.');return;}
+        input={expectedVersion,role,active};memberUpdateWire(input);
+      }
+    } catch {reject(prefix+'-label','Enter a valid table label (1–30 characters).');return;}
+    const signal=lifecycle.current?.signal;
+    if(!signal||signal.aborted)return;
+    busy.current=true;setPending(true);setErrors([]);setStatus('');
+    try {
+      const marker=await fence.begin(operation,target,expectedVersion);
+      if(!marker||signal.aborted){setStatus('No save sent: recovery fence unavailable.');return;}
+      const result=operation==='table'?await api.updateTable(rid,target,staff.getFreshAccess,input as TableUpdate,signal):await api.updateMember(rid,target,staff.getFreshAccess,input as MemberUpdate,signal);
+      if(signal.aborted)return;
+      if(result.ok) {
+        const row=result.data;
+        const identical=!!base&&base.active===active&&(operation==='table'?'label' in base&&base.label===('label' in row?row.label:''):'role' in base&&base.role===role);
+        if(row.version!==expectedVersion+(identical?0:1)||!fence.finish(marker)){setReview(true);setStatus('Save outcome uncertain. Check the unresolved operation.');return;}
+        setBase(row);setConfirmed(false);markDirty(prefix,false);setStatus('Saved.');
+        if('label' in row)setLabel(row.label);
+        onSaved(row,!base);
+      } else if(result.error.kind==='uncertain') {setReview(true);setStatus('Save outcome uncertain. Check the unresolved operation.');}
+      else if(!fence.finish(marker)){setReview(true);setStatus('Recovery record requires review.');}
+      else if(result.error.code==='version_conflict'){setReview(true);setStatus('Changed since review. Check current server values; your draft is preserved.');}
+      else if(['staff_auth_required','permission_denied'].includes(result.error.code)){setDenied(true);}
+      else reject(operation==='table'?prefix+'-label':prefix+'-subject',result.error.code==='last_owner'?'At least one active owner is required.':result.error.code==='label_conflict'?'Table label already exists.':result.error.code==='not_found'?'Verified subject or target not found.':result.error.message);
+    }catch{if(!signal.aborted){setReview(true);setStatus('Unable to confirm save. Check the unresolved operation.');}}
+    finally{busy.current=false;if(!signal.aborted)setPending(false);}
+  }
+  async function refresh() {
+    if(busy.current||fence.blocked)return;
+    const signal=lifecycle.current?.signal;if(!signal||signal.aborted)return;
+    busy.current=true;setPending(true);
+    try {
+      const result=operation==='table'?await api.getTable(rid,target,staff.getFreshAccess,signal):await api.getMember(rid,target,staff.getFreshAccess,signal);
+      if(signal.aborted)return;
+      if(result.ok&&(base?.version??0)<=result.data.version){setBase(result.data);setReview(false);setConfirmed(false);setStatus('Current server version loaded; compare with your draft before saving.');}
+      else setStatus('Unable to confirm current server version. No save permitted.');
+    }catch{if(!signal.aborted)setStatus('Unable to review current server values.');}
+    finally{busy.current=false;if(!signal.aborted)setPending(false);}
+  }
+  if(denied)return <p role="status">Owner access denied.</p>;
+  const isTable=operation==='table';
+  return <form aria-label={base?(isTable?'Edit table '+('label' in base?base.label:''):'Edit member '+target):(isTable?'Create table':'Add verified member')} noValidate onSubmit={event=>{event.preventDefault();void save();}} style={{display:'grid',gap:'0.5rem',padding:'0.75rem',minWidth:0,border:'1px solid var(--live-border)',borderRadius:'0.5rem'}}>
+    <h3>{base?(isTable?'Table '+('label' in base?base.label:''):target):(isTable?'New table':'New verified member')}</h3>
+    {base&&<p>Server version {base.version} · {base.active?'Active':'Inactive'} · {'label' in base?base.label:base.role}</p>}
+    <FormErrors key={epoch} errors={errors} submitted={errors.length>0}/>
+    <fieldset disabled={pending||review||stale} style={{display:'grid',gap:'0.5rem',minWidth:0}}>
+      <legend>{isTable?'Table details':'Membership details'}</legend>
+      {isTable?<><label htmlFor={prefix+'-label'}>Table label</label><input id={prefix+'-label'} value={label} onChange={e=>{setLabel(e.target.value);changed();}}/></>:<>
+        <label htmlFor={prefix+'-subject'}>Verified Clerk subject</label><input id={prefix+'-subject'} readOnly={!!base} value={target} onChange={e=>{setTarget(e.target.value);changed();}}/>
+        <label htmlFor={prefix+'-role'}>Role</label><select id={prefix+'-role'} value={role} onChange={e=>{setRole(e.target.value as LiveMember['role']);changed();}}><option value="order_staff">Order staff</option><option value="cashier">Cashier</option><option value="owner">Owner</option></select>
+      </>}
+      <label><input type="checkbox" checked={active} onChange={e=>{setActive(e.target.checked);changed();}}/> Active</label>
+      {!isTable&&<label><input id={prefix+'-confirm'} type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);markDirty(prefix,true);}}/> Confirm this membership change; provider approval and last-owner protections apply.</label>}
+    </fieldset>
+    {base&&'url' in base&&<><p style={{overflowWrap:'anywhere'}}>Table link: {base.url}</p><button type="button" className="live-primary-action" onClick={()=>void navigator.clipboard.writeText(new URL(base.url,location.origin).href).then(()=>setStatus('Table link copied.'),()=>setStatus('Unable to copy automatically. Select the displayed URL.'))}>Copy table link</button></>}
+    <p role="status">{status}</p>
+    {(review||stale)&&<button type="button" className="live-primary-action" disabled={fence.blocked||pending} onClick={()=>void refresh()}>Review latest {operation}</button>}
+    <LiveSaveButton pending={pending} disabled={fence.blocked||review||stale||listUnavailable}>{base?'Save '+operation:isTable?'Create table':'Add member'}</LiveSaveButton>
+  </form>;
 }

@@ -128,3 +128,85 @@ test('shape-valid but mismatched save acknowledgement preserves draft and blocks
   await expect(page.getByText('The original outcome is still uncertain.', { exact: false })).toBeVisible();
   expect(writes).toBe(1);
 });
+
+test('owner deactivates table and reload reveals provider state; restricted staff cannot request it',async({page})=>{
+  const id='00000002-1111-4111-8111-111111111111';
+  let row={id,restaurant_id:'r-demo',label:'T1',active:true,version:1,url:'/r/r-demo?table='+id};
+  let writes=0,reads=0;
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',route=>route.fulfill({json:settings}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members',route=>route.fulfill({json:{memberships:[]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables',route=>{reads++;return route.fulfill({json:{tables:[row]}});});
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables/'+id,route=>{
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toEqual({expected_version:1,label:'T1',active:false});
+    writes++;row={...row,active:false,version:2};return route.fulfill({json:row});
+  });
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  const form=page.getByRole('form',{name:'Edit table T1'});
+  await form.getByRole('checkbox',{name:'Active'}).uncheck();
+  await form.getByRole('button',{name:'Save table'}).click();
+  await expect(form.getByText('Server version 2 · Inactive · T1')).toBeVisible();
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await expect(form.getByRole('checkbox',{name:'Active'})).not.toBeChecked();
+  await expect(form.getByText('Server version 2 · Inactive · T1')).toBeVisible();
+  expect(writes).toBe(1);
+  const before=reads;
+  await mount(page,[{restaurant_id:'r-demo',role:'cashier',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Cashier)'}).click();
+  await expect(page.getByText('Access denied. Select this restaurant with an active owner membership.')).toBeVisible();
+  await expect(page.getByRole('form',{name:'Edit table T1'})).toHaveCount(0);
+  expect(reads).toBe(before);
+});
+
+test('unknown member and last owner are definitive rejections; membership action requires confirmation',async({page})=>{
+  const owner={restaurant_id:'r-demo',clerk_user_id:'clerk-owner',role:'owner',active:true,version:1};
+  let writes=0;
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',route=>route.fulfill({json:settings}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables',route=>route.fulfill({json:{tables:[]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members',route=>route.fulfill({json:{memberships:[owner]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members/*',route=>{
+    writes++;const existing=route.request().url().endsWith('/clerk-owner');
+    return route.fulfill({status:existing?409:404,json:{error:{code:existing?'last_owner':'not_found',message:'Rejected',fields:[],request_id:'synthetic'}}});
+  });
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  const add=page.getByRole('form',{name:'Add verified member'});
+  await add.getByRole('textbox',{name:'Verified Clerk subject'}).fill('clerk-unknown');
+  await add.getByRole('button',{name:'Add member'}).click();
+  await expect(add.getByText('Confirm the requested membership change.')).toBeVisible();expect(writes).toBe(0);
+  await add.getByRole('checkbox',{name:/Confirm this membership/}).check();
+  await add.getByRole('button',{name:'Add member'}).click();
+  await expect(add.getByText('Verified subject or target not found.')).toBeVisible();
+  const edit=page.getByRole('form',{name:'Edit member clerk-owner'});
+  await edit.getByRole('checkbox',{name:'Active'}).uncheck();
+  await edit.getByRole('checkbox',{name:/Confirm this membership/}).check();
+  await edit.getByRole('button',{name:'Save member'}).click();
+  await expect(edit.getByText('At least one active owner is required.')).toBeVisible();
+  expect(writes).toBe(2);
+  await expect(page.getByText(/Messaging readiness unavailable/)).toBeVisible();
+});
+
+test('uncertain settings action survives reload without storing draft or credentials',async({page})=>{
+  let writes=0;
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:settings});
+    writes++;return route.fulfill({status:503,json:{error:{code:'storage_unavailable',message:'Unavailable',fields:[],request_id:'synthetic'}}});
+  });
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await page.getByRole('textbox',{name:'Restaurant name'}).fill('Private unsaved draft');
+  await page.getByRole('button',{name:'Save settings'}).click();
+  await expect(page.getByText(/Save outcome uncertain/)).toBeVisible();
+  const storage=await page.evaluate(()=>JSON.stringify(Object.entries(sessionStorage)));
+  expect(storage).toContain('orderly:rs50:pending:');
+  expect(storage).not.toMatch(/Private unsaved draft|synthetic-fresh|r-demo|user_sessionA/);
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await expect(page.getByRole('region',{name:'Unresolved owner action'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Save settings'})).toBeDisabled();
+  await page.getByRole('button',{name:'Check unresolved operation'}).click();
+  await expect(page.getByText(/Original outcome unresolved/)).toBeVisible();
+  expect(writes).toBe(1);
+});
