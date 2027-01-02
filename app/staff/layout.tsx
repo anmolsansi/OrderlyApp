@@ -1,5 +1,6 @@
 import { ClerkProvider } from '@clerk/nextjs';
 import type { ReactNode } from 'react';
+import { LiveHeader } from '../components/LiveShell';
 
 const staffSignInUrl = '/staff/sign-in';
 
@@ -9,9 +10,12 @@ export default function StaffLayout({ children }: { children: ReactNode }) {
   const decodedHost = encodedHost ? Buffer.from(encodedHost, 'base64').toString('utf8') : '';
   if (!publishableKey || !/^(?:[a-z0-9-]+\.)+[a-z0-9-]+\$$/i.test(decodedHost)) {
     return (
-      <main className="live-task-screen">
-        <h1>Restaurant staff</h1>
-        <p role="status" className="live-status-error">Staff sign-in is unavailable.</p>
+      <main className="live-task-screen live-role-shell">
+        <LiveHeader title="Restaurant staff" />
+        <div className="live-shell-content">
+          <h1>Restaurant staff</h1>
+          <p role="status" className="live-status-error">Staff sign-in is unavailable.</p>
+        </div>
       </main>
     );
   }
