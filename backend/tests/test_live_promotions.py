@@ -185,11 +185,30 @@ def test_database_requires_version_and_audit_for_rule_edit(client, auth, tenants
     with pytest.raises(psycopg.errors.ForeignKeyViolation), psycopg.connect(staff_runtime_url) as conn:
         conn.execute("UPDATE live_offers SET active=true, version=version+1 WHERE restaurant_id=%s AND id=%s", (rid, oid))
         conn.execute("UPDATE live_offers SET active=false, version=version+1 WHERE restaurant_id=%s AND id=%s", (rid, oid))
-        conn.execute("INSERT INTO live_offer_audit (restaurant_id,offer_id,version,actor) VALUES (%s,%s,3,'synthetic')", (rid, oid))
+        conn.execute("INSERT INTO live_offer_audit (restaurant_id,offer_id,version,actor) VALUES (%s,%s,3,%s)", (rid, oid, tenants["owner"]))
     assert state(postgres_database_url, rid) == before
     assert client.put(path(rid, oid), headers=h, json=body(1, active=True)).status_code == 200
     rows, audit, _ = state(postgres_database_url, rid)
     assert rows[0]["version"] == 2 and [a["version"] for a in audit] == [1, 2]
+
+
+def test_audit_rejects_future_version_and_nonowner_actor(client, auth, tenants, staff_runtime_url, postgres_database_url):
+    rid, oid = tenants["a"], str(uuid4())
+    h = auth(tenants["owner"])
+    assert client.put(path(rid, oid), headers=h, json=body()).status_code == 201
+    before = state(postgres_database_url, rid)
+    insert = "INSERT INTO live_offer_audit (restaurant_id,offer_id,version,actor) VALUES (%s,%s,2,%s)"
+    with pytest.raises(psycopg.errors.CheckViolation), psycopg.connect(staff_runtime_url) as conn:
+        conn.execute(insert, (rid, oid, tenants["owner"]))
+    with psycopg.connect(postgres_database_url) as conn:
+        conn.execute("UPDATE live_memberships SET active=false WHERE restaurant_id=%s AND clerk_user_id=%s", (rid, tenants["second"]))
+    for actor in (tenants["staff"], tenants["cashier"], tenants["foreign"], tenants["unknown"], tenants["second"]):
+        with pytest.raises(psycopg.errors.CheckViolation), psycopg.connect(staff_runtime_url) as conn:
+            conn.execute("UPDATE live_offers SET active=true, version=version+1 WHERE restaurant_id=%s AND id=%s", (rid, oid))
+            conn.execute(insert, (rid, oid, actor))
+        assert state(postgres_database_url, rid) == before
+    assert client.put(path(rid, oid), headers=h, json=body(1, active=True)).status_code == 200
+    assert [a["actor"] for a in state(postgres_database_url, rid)[1]] == [tenants["owner"]] * 2
 
 
 def test_concurrent_edit_and_duplicate_race(client, auth, tenants, postgres_database_url):
@@ -234,11 +253,94 @@ def test_privileges_and_failed_audit_roll_back(client, auth, tenants, staff_runt
     error(client.put(path(rid, oid), headers=h, json=body(1, active=True)), 503, "storage_unavailable")
     with psycopg.connect(postgres_database_url, row_factory=dict_row) as admin:
         grant_staff_runtime(admin, conninfo_to_dict(staff_runtime_url)["user"])
-        # Inject a collision at the future audit version to prove mutation rollback.
-        admin.execute("INSERT INTO live_offer_audit(restaurant_id,offer_id,version,actor) VALUES (%s,%s,2,'synthetic-failure')", (rid, oid))
+        # Inject an isolated tenant-specific audit INSERT failure; the write must roll back.
+        trigger = sql.Identifier("test_offer_audit_failure_" + uuid4().hex)
+        admin.execute(sql.SQL("CREATE TRIGGER {} BEFORE INSERT ON live_offer_audit FOR EACH ROW WHEN (NEW.restaurant_id = {}) EXECUTE FUNCTION public.live_reject_history_mutation()").format(trigger, sql.Literal(rid)))
+    try:
+        before = state(postgres_database_url, rid)
+        error(client.put(path(rid, oid), headers=h, json=body(1, active=True)), 503, "storage_unavailable")
+        assert state(postgres_database_url, rid) == before
+    finally:
+        with psycopg.connect(postgres_database_url) as admin:
+            admin.execute(sql.SQL("DROP TRIGGER {} ON live_offer_audit").format(trigger))
+
+
+@pytest.mark.parametrize("phantom", [False, True])
+def test_migration_013_preserves_history_or_rolls_back_on_phantom(postgres_database_url, phantom):
+    import os
+    import subprocess
+    import sys
+    from psycopg.conninfo import make_conninfo
+    from scripts.migrate import migration_checksum, validated_migrations
+
+    db = "rs16_audit_upgrade_" + uuid4().hex[:12]
+    admin_url = make_conninfo(postgres_database_url, dbname="postgres")
+    temp_url = make_conninfo(postgres_database_url, dbname=db)
+    with psycopg.connect(admin_url, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db)))
+    try:
+        oid = str(uuid4())
+        with psycopg.connect(temp_url) as conn:
+            conn.execute("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, checksum_sha256 TEXT, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+            for migration in validated_migrations()[:12]:
+                conn.execute(migration.read_text(encoding="utf-8"))
+                conn.execute("INSERT INTO schema_migrations(version,checksum_sha256) VALUES (%s,%s)", (migration.name, migration_checksum(migration)))
+            conn.execute("INSERT INTO restaurants (id,name,cuisine,rating,delivery_minutes,delivery_fee_cents,image_emoji,is_open,tags) VALUES ('r1','Old','Indian',4.5,'20m',100,'🍛',true,'[]'::jsonb)")
+            conn.execute("INSERT INTO live_restaurants (restaurant_id,brand_label) VALUES ('r1','Old Brand')")
+            conn.execute("INSERT INTO live_memberships(restaurant_id,clerk_user_id,role) VALUES ('r1','owner','owner')")
+            conn.execute("INSERT INTO live_offers(restaurant_id,id,code,starts_at,ends_at,min_subtotal_minor,percent_bps,max_discount_minor,max_redemptions) VALUES ('r1',%s,'OLD','2026-10-11T09:00:00Z','2026-10-11T10:00:00Z',100,1000,200,50)", (oid,))
+            conn.execute("INSERT INTO live_offer_audit(restaurant_id,offer_id,version,actor) VALUES ('r1',%s,1,'owner')", (oid,))
+            if phantom:
+                conn.execute("INSERT INTO live_offer_audit(restaurant_id,offer_id,version,actor) VALUES ('r1',%s,2,'owner')", (oid,))
+        before = state(temp_url, "r1")
+        with psycopg.connect(temp_url) as conn:
+            ledger = conn.execute("SELECT version,checksum_sha256,applied_at FROM schema_migrations ORDER BY version").fetchall()
+        run = subprocess.run([sys.executable, "backend/scripts/migrate.py"], cwd=ROOT,
+                             env=dict(os.environ, DATABASE_URL=temp_url), capture_output=True, text=True, check=False)
+        if phantom:
+            assert run.returncode != 0
+            assert "offer audit contains future-version evidence" in run.stderr
+        else:
+            assert run.returncode == 0, run.stderr
+        assert state(temp_url, "r1") == before
+        with psycopg.connect(temp_url) as conn:
+            after = conn.execute("SELECT version,checksum_sha256,applied_at FROM schema_migrations ORDER BY version").fetchall()
+            assert after[:12] == ledger
+            assert len(after) == (12 if phantom else 13)
+            count = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='public.live_offer_audit'::regclass AND tgname='live_offer_audit_insert_guard'").fetchone()[0]
+            assert count == (0 if phantom else 1)
+    finally:
+        with psycopg.connect(admin_url, autocommit=True) as admin:
+            admin.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=%s AND pid<>pg_backend_pid()", (db,))
+            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(db)))
+
+
+def test_runtime_guard_rejects_offer_audit_trigger_drift(client, auth, tenants, staff_runtime_url, postgres_database_url):
+    rid, oid = tenants["a"], str(uuid4())
+    h = auth(tenants["owner"])
+    assert client.put(path(rid, oid), headers=h, json=body()).status_code == 201
     before = state(postgres_database_url, rid)
-    error(client.put(path(rid, oid), headers=h, json=body(1, active=True)), 503, "storage_unavailable")
-    assert state(postgres_database_url, rid) == before
+    runtime = sql.Identifier(conninfo_to_dict(staff_runtime_url)["user"])
+    with psycopg.connect(postgres_database_url) as admin:
+        owner = sql.Identifier(admin.execute("SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'public.live_validate_offer_audit_insert()'::regprocedure").fetchone()[0])
+        admin.execute(sql.SQL("ALTER FUNCTION public.live_validate_offer_audit_insert() OWNER TO {}").format(runtime))
+    try:
+        error(client.get(path(rid), headers=h), 503, "storage_unavailable")
+        error(client.put(path(rid, oid), headers=h, json=body(1, active=True)), 503, "storage_unavailable")
+        assert state(postgres_database_url, rid) == before
+    finally:
+        with psycopg.connect(postgres_database_url) as admin:
+            admin.execute(sql.SQL("ALTER FUNCTION public.live_validate_offer_audit_insert() OWNER TO {}").format(owner))
+    assert client.get(path(rid), headers=h).status_code == 200
+    with psycopg.connect(postgres_database_url) as admin:
+        admin.execute("ALTER TABLE public.live_offer_audit DISABLE TRIGGER live_offer_audit_insert_guard")
+    try:
+        error(client.put(path(rid, oid), headers=h, json=body(1, active=True)), 503, "storage_unavailable")
+        assert state(postgres_database_url, rid) == before
+    finally:
+        with psycopg.connect(postgres_database_url) as admin:
+            admin.execute("ALTER TABLE public.live_offer_audit ENABLE TRIGGER live_offer_audit_insert_guard")
+    assert client.put(path(rid, oid), headers=h, json=body(1, active=True)).status_code == 200
 
 
 def test_queued_membership_revocation(client, auth, tenants, staff_runtime_url, postgres_database_url, monkeypatch):
