@@ -325,3 +325,8 @@ Staff principal contains only the verified Clerk subject, with fresh DB role che
 ## Cycle 02 independent acceptance and guard correction
 
 **Independent Cycle 02 synthetic/provider checkpoint PASS at `00754665dde212e1216751ce8b8b74988f5db57a` after remediation C02-F01 (PR #113); CON-12 scoped provider accepted, NOT FROZEN.** Downstream full live consumer evidence, formal freeze/owner dispatch decision, hosted and commercial readiness remain separate. [Review record](qa/cycle02-independent-review.md). Previous provider checkpoint pending statements superseded by this explicit decision; no real grant, schema change or user activation.
+
+
+## RS-40 shared role shell and feedback — 2027-01-02
+
+`app/components/LiveShell.tsx` and `FormErrors.tsx` implement CON-40 at `3ba5cfd533b23258456b866d860973d10f785975` (PR #115); selected workspace uses existing CON-08 membership and scope boundary, theme reused from CON-39. [Scoped acceptance evidence](qa/rs40-execution-and-handoff.md). No authorization or live provider behavior changed. CON-40 NOT FROZEN; future consumers and hosted operation remain gated.

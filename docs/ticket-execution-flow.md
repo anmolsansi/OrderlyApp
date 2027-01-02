@@ -698,22 +698,24 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 
 **Provider evidence:** PR #111, integrated `9dabf41d22159762f111b85793b2df9400547dd1`, [CI 53183542491](https://github.com/anmolsansi/OrderlyApp/actions/runs/53183542491) 7/7. RS-12.04/05 provider tests and scoped handoff recorded; downstream acceptance cases remain outstanding and are not checked. [Review package](qa/rs12-execution-and-handoff.md).
 
-**Then:** Independent checkpoint PASS after C02-F01 remediation. [Independent decision](qa/cycle02-independent-review.md). [RS-40](#run-rs-40) and downstream tickets remain not dispatched; owner formal freeze/dispatch decision and applicable entry gates still required. NOT FROZEN.
+**Then:** Independent checkpoint PASS after C02-F01 remediation; owner accepted scoped checkpoint and CON-12. [Independent decision](qa/cycle02-independent-review.md). Owner expressly approved a narrow post-checkpoint CON-08 handoff to RS-40 only; RS-40 synthetic acceptance recorded below. CON-12 full live consumer evidence and formal freeze remain pending.
 
 <a id="run-rs-40"></a>
 #### Step 19 — RS-40: Build live role shells and stable accessible feedback
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-40.md). **Status:** Not completed.
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-40.md). **Status:** Scoped synthetic implementation accepted, CON-40 NOT FROZEN.
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-08, RS-39
 
-- [ ] **RS-40.01** — Render semantic navigation/headings and same destinations on phone/desktop; no separate sidebar.
-- [ ] **RS-40.02** — Implement field-linked summary with aria-describedby and error text; one live announcement per user action.
-- [ ] **RS-40.03** — Define loading shell, unavailable Retry, successful empty states and pending button text without optimistic success.
-- [ ] **RS-40.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
-- [ ] **RS-40.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
+- [x] **RS-40.01** — Render semantic navigation/headings and same destinations on phone/desktop; no separate sidebar.
+- [x] **RS-40.02** — Implement field-linked summary with aria-describedby and error text; one live announcement per user action.
+- [x] **RS-40.03** — Define loading shell, unavailable Retry, successful empty states and pending button text without optimistic success.
+- [x] **RS-40.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
+- [x] **RS-40.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
 
-**Then:** proceed to [RS-13](#run-rs-13) when ready, or choose another dependency-ready task while blocked.
+**Evidence:** [RS-40 execution and handoff](qa/rs40-execution-and-handoff.md), PR #115, integrated `3ba5cfd533b23258456b866d860973d10f785975`, CI 53257186378 7/7. All checked only for RS-40 synthetic scope. CON-40 explicitly not released to downstream consumers; formal freeze and actual consumer evidence pending.
+
+**Then:** [RS-13](#run-rs-13) is next in serial order only when applicable provider/freeze and owner entry gates permit dispatch; not started.
 
 <a id="run-rs-13"></a>
 #### Step 20 — RS-13: Serve a scoped live menu and current availability
