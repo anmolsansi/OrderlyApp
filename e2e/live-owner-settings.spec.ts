@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -38,6 +39,7 @@ async function mount(page: Page, memberships: { restaurant_id: string; role: str
   await page.route('**/rs50-isolated*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><div id="root"></div></html>' }));
   await page.route('**/api/orderly/live/staff/memberships', route => route.fulfill({ json: { memberships } }));
   await page.goto('/rs50-isolated'+(requested?'?requested='+encodeURIComponent(requested):''));
+  await page.addStyleTag({ content: readFileSync(resolve(process.cwd(), 'app/globals.css'), 'utf8') });
   await page.addScriptTag({ content: bundle });
 }
 
@@ -330,4 +332,78 @@ test('definitive owner denial invalidates private scope even when recovery clean
   await expect(page.getByText('You have no active restaurant memberships.')).toBeVisible();
   await expect(page.getByRole('textbox',{name:'Restaurant name'})).toHaveCount(0);
   await expect(page.getByRole('region',{name:'Staff memberships'})).toHaveCount(0);
+});
+
+test('hours save persists on reload; refresh, theme, keyboard and narrow width retain draft',async({page})=>{
+  let current=settings;
+  let writes=0;
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:current});
+    const body=route.request().postDataJSON();
+    expect(body).toEqual({expected_version:1,name:settings.name,brand_label:settings.brand_label,is_open:true,timezone:'Asia/Kolkata',hours:[{day:1,opens_minute:570,closes_minute:1080}]});
+    writes++;current={...current,is_open:body.is_open,hours:body.hours,version:2};return route.fulfill({json:current});
+  });
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables',route=>route.fulfill({json:{tables:[]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members',route=>route.fulfill({json:{memberships:[]}}));
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await page.getByRole('button',{name:'Add interval'}).focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('textbox',{name:'Opens'}).fill('09:30');
+  await page.getByRole('textbox',{name:'Closes'}).fill('18:00');
+  await page.getByRole('checkbox',{name:'Restaurant open'}).check();
+  await page.getByRole('button',{name:'Refresh settings'}).click();
+  await expect(page.getByRole('button',{name:'Save settings'})).toBeEnabled();
+  for(const width of [375,1280]){
+    await page.setViewportSize({width,height:900});
+    await page.getByRole('button',{name:/Switch to .* mode/}).click();
+    await expect(page.getByRole('textbox',{name:'Opens'})).toHaveValue('09:30');
+    await expect(page.getByRole('textbox',{name:'Closes'})).toHaveValue('18:00');
+    const bounds=await page.getByRole('button',{name:'Save settings'}).boundingBox();
+    expect(bounds!.height).toBeGreaterThanOrEqual(44);
+    expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width+1);
+  }
+  await page.getByRole('button',{name:'Save settings'}).click();
+  await expect(page.getByText('Settings saved.')).toBeVisible();
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await expect(page.getByRole('textbox',{name:'Opens'})).toHaveValue('09:30');
+  await expect(page.getByRole('textbox',{name:'Closes'})).toHaveValue('18:00');
+  await expect(page.getByRole('checkbox',{name:'Restaurant open'})).toBeChecked();
+  expect(writes).toBe(1);
+});
+
+test('verified staff member can be added, role changed and revoked with explicit confirmation',async({page})=>{
+  const owner={restaurant_id:'r-demo',clerk_user_id:'clerk-owner',role:'owner',active:true,version:1};
+  let row:{restaurant_id:string;clerk_user_id:string;role:string;active:boolean;version:number}|null=null;
+  const operations:{expected_version:number;role:string;active:boolean}[]=[];
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',route=>route.fulfill({json:settings}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables',route=>route.fulfill({json:{tables:[]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members',route=>route.fulfill({json:{memberships:row?[owner,row]:[owner]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members/clerk-approved',route=>{
+    const body=route.request().postDataJSON();operations.push(body);
+    expect(body.expected_version).toBe(row?.version??0);
+    row={restaurant_id:'r-demo',clerk_user_id:'clerk-approved',role:body.role,active:body.active,version:(row?.version??0)+1};
+    return route.fulfill({status:body.expected_version===0?201:200,json:row});
+  });
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  const add=page.getByRole('form',{name:'Add verified member'});
+  await add.getByRole('textbox',{name:'Verified Clerk subject'}).fill('clerk-approved');
+  await add.getByRole('checkbox',{name:/Confirm this membership/}).check();
+  await add.getByRole('button',{name:'Add member'}).click();
+  const member=page.getByRole('form',{name:'Edit member clerk-approved'});
+  await expect(member.getByText('Server version 1 · Active · order_staff')).toBeVisible();
+  await member.getByRole('combobox',{name:'Role'}).selectOption('cashier');
+  await member.getByRole('checkbox',{name:/Confirm this membership/}).check();
+  await member.getByRole('button',{name:'Save member'}).click();
+  await expect(member.getByText('Server version 2 · Active · cashier')).toBeVisible();
+  await member.getByRole('checkbox',{name:'Active'}).uncheck();
+  await member.getByRole('checkbox',{name:/Confirm this membership/}).check();
+  await member.getByRole('button',{name:'Save member'}).click();
+  await expect(member.getByText('Server version 3 · Inactive · cashier')).toBeVisible();
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await expect(member.getByRole('checkbox',{name:'Active'})).not.toBeChecked();
+  expect(operations).toEqual([{expected_version:0,role:'order_staff',active:true},{expected_version:1,role:'cashier',active:true},{expected_version:2,role:'cashier',active:false}]);
 });
