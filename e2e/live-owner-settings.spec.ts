@@ -270,3 +270,64 @@ test('actor switch does not inherit another actor unresolved fence',async({page}
   await expect(page.getByRole('region',{name:'Unresolved owner action'})).toHaveCount(0);
   expect(writes).toBe(1);
 });
+
+test('uncertain create preserves one draft editor until explicit provider review and save',async({page})=>{
+  let row: {id:string;restaurant_id:string;label:string;active:boolean;version:number;url:string}|null=null;
+  let writes=0;
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',route=>route.fulfill({json:settings}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members',route=>route.fulfill({json:{memberships:[]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables',route=>route.fulfill({json:{tables:row?[row]:[]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables/*',route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:row});
+    const body=route.request().postDataJSON();
+    const id=route.request().url().split('/').pop()!;
+    writes++;
+    if(writes===1){
+      expect(body.expected_version).toBe(0);
+      row={id,restaurant_id:'r-demo',label:body.label,active:body.active,version:1,url:'/r/r-demo?table='+id};
+      return route.fulfill({status:503,json:{error:{code:'storage_unavailable',message:'Unavailable',fields:[],request_id:'synthetic'}}});
+    }
+    expect(id).toBe(row!.id);
+    expect(body.expected_version).toBe(1);
+    row={...row!,label:body.label,active:body.active};
+    return route.fulfill({json:row});
+  });
+  await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  const create=page.getByRole('form',{name:'Create table'});
+  await create.getByRole('textbox',{name:'Table label'}).fill('T-recovered');
+  await create.getByRole('button',{name:'Create table'}).click();
+  await expect(create.getByText(/Save outcome uncertain/)).toBeVisible();
+  await page.getByRole('button',{name:'Check unresolved operation'}).click();
+  await expect(page.getByText('Table T-recovered · Version 1 · Active')).toBeVisible();
+  await page.getByRole('button',{name:'Acknowledge manual review'}).click();
+  await expect(page.getByRole('form',{name:'Edit table T-recovered'})).toHaveCount(0);
+  await create.getByRole('button',{name:'Review latest table'}).click();
+  await create.getByRole('button',{name:'Keep draft after review'}).click();
+  const edit=page.getByRole('form',{name:'Edit table T-recovered'});
+  await expect(edit).toHaveCount(1);
+  await edit.getByRole('button',{name:'Save table'}).click();
+  await expect(page.getByRole('form',{name:'Create table'})).toBeVisible();
+  await expect(edit).toHaveCount(1);
+  expect(writes).toBe(2);
+});
+
+test('definitive owner denial invalidates private scope even when recovery cleanup fails',async({page})=>{
+  let memberships=[{restaurant_id:'r-demo',role:'owner',version:1}];
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/settings',async route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:settings});
+    memberships=[];
+    await page.evaluate(()=>{Storage.prototype.removeItem=()=>{throw new Error('synthetic storage failure');};});
+    return route.fulfill({status:403,json:{error:{code:'permission_denied',message:'Denied',fields:[],request_id:'synthetic'}}});
+  });
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/tables',route=>route.fulfill({json:{tables:[]}}));
+  await page.route('**/api/orderly/live/staff/restaurants/r-demo/members',route=>route.fulfill({json:{memberships:[]}}));
+  await mount(page,memberships);
+  await page.route('**/api/orderly/live/staff/memberships',route=>route.fulfill({json:{memberships}}));
+  await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+  await page.getByRole('textbox',{name:'Restaurant name'}).fill('Changed');
+  await page.getByRole('button',{name:'Save settings'}).click();
+  await expect(page.getByText('You have no active restaurant memberships.')).toBeVisible();
+  await expect(page.getByRole('textbox',{name:'Restaurant name'})).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Staff memberships'})).toHaveCount(0);
+});

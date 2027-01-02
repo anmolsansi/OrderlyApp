@@ -122,6 +122,7 @@ function OwnerWorkspace({restaurantId}:{restaurantId:string}) {
     <SettingsRead restaurantId={restaurantId} getFreshAccess={access.getFreshAccess} fence={recovery} markDirty={value=>markDirty('settings',value)}/>
     <OwnerEntitySection rid={restaurantId} operation="table" fence={recovery} markDirty={markDirty}/>
     <OwnerEntitySection rid={restaurantId} operation="member" fence={recovery} markDirty={markDirty}/>
+    <p>Owner identity and invoice configuration require separate verified U1 approval; unavailable here.</p>
     <p>Messaging readiness unavailable — provider integration is pending. No messages can be sent here.</p>
   </>;
 }
@@ -235,9 +236,9 @@ function SettingsForm({ initial, fence, markDirty, readUnavailable }: { readUnav
         else { if(!fence.finish(marker)) {setRecovery('uncertain');setStatus('Save acknowledged, recovery record requires review.');return;} setServer(result.data); setDraft(toDraft(result.data)); setStatus('Settings saved.'); markDirty(false); }
       }
       else if (result.error.kind === 'uncertain') { setRecovery('uncertain'); setStatus('Save outcome uncertain. Check the latest server state before making another change.'); }
+      else if (['staff_auth_required', 'permission_denied'].includes(result.error.code)) { fence.finish(marker);setDenied(true);staff.invalidateAccess(); }
       else if (!fence.finish(marker)) {setRecovery('uncertain');setStatus('Recovery record requires review.');}
       else if (result.error.code === 'version_conflict') { setRecovery('conflict'); setStatus('Settings changed since review. Your draft is preserved. Review the latest server state.'); }
-      else if (['staff_auth_required', 'permission_denied'].includes(result.error.code)) { setDenied(true);staff.invalidateAccess(); }
       else { setErrors(result.error.fields.length ? result.error.fields.map(field => ({ field_id: fieldId(field, draft.hours.length), message: result.error.message })) : [{ field_id: '', message: result.error.message }]); setErrorEpoch(n => n + 1); setSubmitted(true); }
     } catch { if (!signal.aborted) { setRecovery('uncertain'); setStatus('Unable to confirm save. Check the latest server state.'); } }
     finally { busy.current = false; if (!signal.aborted) setPending(false); }
@@ -299,6 +300,7 @@ function OwnerEntitySection({rid,operation,fence,markDirty}:{rid:string;operatio
   const [rows,setRows]=useState<Entity[]|null>(null);
   const [error,setError]=useState('');
   const [createKey,setCreateKey]=useState(0);
+  const [reservedTarget,setReservedTarget]=useState<string|null>(null);
   const [denied,setDenied]=useState(false);
   const [loading,setLoading]=useState(true);
   const [loadedEpoch,setLoadedEpoch]=useState(-1);
@@ -315,7 +317,7 @@ function OwnerEntitySection({rid,operation,fence,markDirty}:{rid:string;operatio
   },[rid,operation,attempt,fence.refreshEpoch]);
   function update(row:Entity,created:boolean) {
     setRows(current=>[...(current??[]).filter(old=>entityTarget(old)!==entityTarget(row)),row]);
-    if(created)setCreateKey(n=>n+1);
+    if(created){setReservedTarget(null);setCreateKey(n=>n+1);}
   }
   const title=operation==='table'?'Tables':'Staff memberships';
   return <section aria-label={title} style={{display:'grid',gap:'1rem',minWidth:0}}>
@@ -326,12 +328,12 @@ function OwnerEntitySection({rid,operation,fence,markDirty}:{rid:string;operatio
     {rows && !denied && <>
       <button type="button" className="live-primary-action" disabled={fence.blocked||loading} onClick={()=>{setLoading(true);setAttempt(a=>a+1);}}>Refresh {title.toLowerCase()}</button>
       {rows.length===0 && <p>No {title.toLowerCase()} yet.</p>}
-      {rows.map(row=><EntityEditor key={entityTarget(row)} rid={rid} operation={operation} initial={row} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error||loadedEpoch!==fence.refreshEpoch}/>)}
-      <EntityEditor key={'new-'+createKey} rid={rid} operation={operation} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error||loadedEpoch!==fence.refreshEpoch}/>
+      {rows.filter(row=>entityTarget(row)!==reservedTarget).map(row=><EntityEditor key={entityTarget(row)} rid={rid} operation={operation} initial={row} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error||loadedEpoch!==fence.refreshEpoch}/>)}
+      <EntityEditor key={'new-'+createKey} reserveTarget={setReservedTarget} existingTargets={rows.filter(row=>entityTarget(row)!==reservedTarget).map(entityTarget)} rid={rid} operation={operation} fence={fence} markDirty={markDirty} onSaved={update} listUnavailable={loading||!!error||loadedEpoch!==fence.refreshEpoch}/>
     </>}
   </section>;
 }
-function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavailable}:{listUnavailable:boolean;rid:string;operation:EntityOperation;initial?:Entity;fence:RecoveryFence;markDirty:DirtyMarker;onSaved:(row:Entity,created:boolean)=>void}) {
+function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavailable,reserveTarget,existingTargets=[]}:{reserveTarget?:(target:string|null)=>void;existingTargets?:string[];listUnavailable:boolean;rid:string;operation:EntityOperation;initial?:Entity;fence:RecoveryFence;markDirty:DirtyMarker;onSaved:(row:Entity,created:boolean)=>void}) {
   const staff=useStaffAccess()!;
   const [base,setBase]=useState(initial);
   const [target,setTarget]=useState(()=>initial?entityTarget(initial):operation==='table'?crypto.randomUUID():'');
@@ -361,6 +363,7 @@ function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavail
       if(operation==='table') {input={expectedVersion,label,active};tableUpdateWire(input);}
       else {
         if(!/^[A-Za-z0-9._~-]{1,256}$/.test(target)||target==='.'||target==='..'){reject(prefix+'-subject','Enter an exact verified Clerk subject.');return;}
+        if(!initial&&!base&&existingTargets.includes(target)){reject(prefix+'-subject','Use the existing membership editor for this subject.');return;}
         if(!confirmed){reject(prefix+'-confirm','Confirm the requested membership change.');return;}
         input={expectedVersion,role,active};memberUpdateWire(input);
       }
@@ -371,21 +374,23 @@ function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavail
     try {
       const marker=await fence.begin(operation,target,expectedVersion);
       if(!marker||signal.aborted){setStatus('No save sent: recovery fence unavailable.');return;}
+      if(!initial)reserveTarget?.(target);
       const result=operation==='table'?await api.updateTable(rid,target,staff.getFreshAccess,input as TableUpdate,signal):await api.updateMember(rid,target,staff.getFreshAccess,input as MemberUpdate,signal);
       if(signal.aborted)return;
       if(result.ok) {
         const row=result.data;
         const identical=!!base&&base.active===active&&(operation==='table'?'label' in base&&base.label===('label' in row?row.label:''):'role' in base&&base.role===role);
-        if(row.version!==expectedVersion+(identical?0:1)||!fence.finish(marker)){setReview(true);setStatus('Save outcome uncertain. Check the unresolved operation.');return;}
+        const selfRevoked='subject' in row&&row.subject===staff.actorId&&(!row.active||row.role!=='owner');
+        if(row.version!==expectedVersion+(identical?0:1)||!fence.finish(marker)){if(selfRevoked)staff.invalidateAccess();setReview(true);setStatus('Save outcome uncertain. Check the unresolved operation.');return;}
         setBase(row);setConfirmed(false);markDirty(prefix,false);setStatus('Saved.');
         if('label' in row)setLabel(row.label);
-        onSaved(row,!base);
-        if('subject' in row&&row.subject===staff.actorId&&(!row.active||row.role!=='owner'))staff.invalidateAccess();
+        onSaved(row,!initial);
+        if(selfRevoked)staff.invalidateAccess();
       } else if(result.error.kind==='uncertain') {setReview(true);setStatus('Save outcome uncertain. Check the unresolved operation.');}
+      else if(['staff_auth_required','permission_denied'].includes(result.error.code)){fence.finish(marker);setDenied(true);staff.invalidateAccess();}
       else if(!fence.finish(marker)){setReview(true);setStatus('Recovery record requires review.');}
       else if(result.error.code==='version_conflict'){setReview(true);setStatus('Changed since review. Check current server values; your draft is preserved.');}
-      else if(['staff_auth_required','permission_denied'].includes(result.error.code)){setDenied(true);staff.invalidateAccess();}
-      else reject(operation==='table'?prefix+'-label':prefix+'-subject',result.error.code==='last_owner'?'At least one active owner is required.':result.error.code==='label_conflict'?'Table label already exists.':result.error.code==='not_found'?'Verified subject or target not found.':result.error.message);
+      else {if(!initial)reserveTarget?.(null);reject(operation==='table'?prefix+'-label':prefix+'-subject',result.error.code==='last_owner'?'At least one active owner is required.':result.error.code==='label_conflict'?'Table label already exists.':result.error.code==='not_found'?'Verified subject or target not found.':result.error.message);}
     }catch{if(!signal.aborted){setReview(true);setStatus('Unable to confirm save. Check the unresolved operation.');}}
     finally{busy.current=false;if(!signal.aborted)setPending(false);}
   }
