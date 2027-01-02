@@ -21,7 +21,7 @@ from .live_menu import (
 )
 from .live_settings import Settings, SettingsUpdate, get_settings, put_settings
 from .live_tables import Table, Tables, TableUpdate, get_table, list_tables, put_table
-from .live_promotions import Offer, Offers, OfferUpdate, get_offer, list_offers, put_offer
+from .live_promotions import Offer, Offers, OfferUpdate, decode_offer_cursor, get_offer, list_offers, put_offer
 from .staff_memberships import (
     Membership, MembershipSummary, MembershipUpdate, get_member, invalid,
     list_members, list_own_memberships, put_member, unavailable,
@@ -249,7 +249,7 @@ async def update_restaurant_table(rid: str, table_id: str, request: Request, res
                 {"name": "limit", "in": "query", "required": False,
                  "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
                 {"name": "cursor", "in": "query", "required": False,
-                 "schema": {"type": "string", "maxLength": 2048}},
+                 "schema": {"type": "string", "minLength": 1, "maxLength": 2048}},
             ]})
 def restaurant_offers(rid: str, request: Request, response: Response,
                       principal: StaffPrincipal = Depends(staff_principal)):
@@ -262,9 +262,8 @@ def restaurant_offers(rid: str, request: Request, response: Response,
     raw = query.get("limit", "50")
     if not raw.isascii() or not raw.isdecimal() or len(raw) > 3 or not 1 <= int(raw) <= 100:
         raise invalid(["limit"])
-    cursor = query.get("cursor")
-    if cursor is not None and (not cursor or len(cursor) > 2048):
-        raise invalid(["cursor"])
+    raw_cursor = query.get("cursor")
+    cursor = decode_offer_cursor(rid, raw_cursor) if raw_cursor is not None else None
     with staff_connection() as conn:
         return list_offers(conn, principal, rid, int(raw), cursor)
 

@@ -122,7 +122,7 @@ def _encode_cursor(rid: str, offer: Offer) -> str:
     return base64.urlsafe_b64encode(data.encode()).decode().rstrip("=")
 
 
-def _decode_cursor(rid: str, cursor: str) -> tuple[datetime, str]:
+def decode_offer_cursor(rid: str, cursor: str) -> tuple[datetime, str]:
     try:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,2048}", cursor):
             raise ValueError
@@ -135,7 +135,7 @@ def _decode_cursor(rid: str, cursor: str) -> tuple[datetime, str]:
         raise invalid(["cursor"]) from None
 
 
-def list_offers(conn: Any, principal: StaffPrincipal, rid: str, limit: int, cursor: str | None) -> Offers:
+def list_offers(conn: Any, principal: StaffPrincipal, rid: str, limit: int, cursor: tuple[datetime, str] | None) -> Offers:
     with conn.transaction():
         _authorize(conn, principal, rid, write=False)
         if type(limit) is not int or not 1 <= limit <= 100:
@@ -143,7 +143,7 @@ def list_offers(conn: Any, principal: StaffPrincipal, rid: str, limit: int, curs
         params: tuple = (rid,)
         predicate = ""
         if cursor is not None:
-            stamp, oid = _decode_cursor(rid, cursor)
+            stamp, oid = cursor
             predicate = " AND (starts_at < %s OR (starts_at = %s AND id > %s))"
             params += (stamp, stamp, oid)
         rows = conn.execute(
