@@ -737,17 +737,17 @@ All boxes start unchecked. This guide records planned work, not a new acceptance
 <a id="run-rs-16"></a>
 #### Step 21 — RS-16: Store owner-defined public promotion rules
 
-**Source:** [Full ticket / gate](tickets/restaurant-service/RS-16.md). **Status:** Implementation merged and technical CI PASS; scoped provider acceptance BLOCKED on final Graphify review. CON-16 NOT FROZEN, no downstream runtime dispatch.
+**Source:** [Full ticket / gate](tickets/restaurant-service/RS-16.md). **Status:** Scoped synthetic provider acceptance COMPLETE after independent security/CI and owner-authorized Graphify-only exception. CON-16 NOT FROZEN, no downstream runtime dispatch.
 
 **Prerequisites in this serial plan:** RF-05, RS-01, RS-09, RS-12
 
 - [x] **RS-16.01** — Create versioned offer and redemption-counter storage with unique restaurant/code.
-- [ ] **RS-16.02** — Provider owner edit validation and audit enforcement implemented and tested. Actual campaign approval exact version capture remains downstream (RS-27/28); final Graphify verdict outstanding.
+- [x] **RS-16.02** — Provider owner edit validation and audit enforcement implemented, tested and independently reviewed. Actual campaign approval exact version capture remains downstream (RS-27/28).
 - [x] **RS-16.03** — Refuse max_redemptions below consumed count and never reset count on edit.
-- [ ] **RS-16.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
-- [ ] **RS-16.05** — Verify all numbered acceptance criteria and required evidence in the source packet; review/merge under the applicable authorization, record source SHA and handoff, then update completion status. Unrun or blocked checks are not passes.
+- [x] **RS-16.04** — Add the required cases below in this ticket’s test files; record command/output and request/schema versions. Supply the documentation delta and diff review before marking complete.
+- [x] **RS-16.05** — Scoped provider acceptance evidence independently reviewed, merged and integrated CI verified; source SHA and handoff recorded. Actual downstream consumer conformance remains pending and is not counted as passed.
 
-**Evidence:** [RS-16 provider handoff](qa/rs16-execution-and-handoff.md), PR #121, integrated `178f6f40094be1d3564140e35fb86c3ae0aaedd7`, CI 53270225818 7/7. Technical checks apply only to the scoped synthetic provider. RS-16.04 automated evidence exists but final Graphify review is outstanding; RS-16.05 acceptance is blocked. CON-16 formal freeze and downstream dispatch remain pending.
+**Evidence:** [RS-16 provider handoff](qa/rs16-execution-and-handoff.md), PRs #121/#123/#125, integrated `271519ce147784dff812579937abd4bb76834fa5`, CI 53281480446 7/7; independent security PASS for synthetic provider and explicitly recorded Graphify-only exception. Actual consumer conformance, CON-16 formal freeze and downstream dispatch remain pending.
 
 **Then:** [RS-50](#run-rs-50) requires its own verified prerequisites and explicit dispatch; no automatic release of unfrozen provider contracts.
 
