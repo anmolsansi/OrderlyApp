@@ -128,6 +128,43 @@ def test_keyset_pagination_and_query_validation(client, auth, tenants, postgres_
         error(client.get(path(rid)+"?"+query, headers=h), 422, "invalid_input", [field])
 
 
+def test_invalid_list_queries_do_not_open_database(client, auth, tenants, monkeypatch):
+    from app import staff_routes
+
+    def forbidden_connection():
+        pytest.fail("malformed query opened a database connection")
+
+    monkeypatch.setattr(staff_routes, "staff_connection", forbidden_connection)
+    h = auth(tenants["owner"])
+    for query, field in (("limit=abc", "limit"), ("limit=101", "limit"),
+                         ("limit=1&limit=2", "limit"), ("foo=1", "foo"), ("cursor=", "cursor")):
+        error(client.get(path(tenants["a"]) + "?" + query, headers=h), 422, "invalid_input", [field])
+
+
+def test_database_requires_version_and_audit_for_rule_edit(client, auth, tenants, staff_runtime_url, postgres_database_url):
+    rid, oid = tenants["a"], str(uuid4())
+    h = auth(tenants["owner"])
+    assert client.put(path(rid, oid), headers=h, json=body()).status_code == 201
+    before = state(postgres_database_url, rid)
+    for statement, exc in (
+        ("UPDATE live_offers SET active=true WHERE restaurant_id=%s AND id=%s", psycopg.errors.CheckViolation),
+        ("UPDATE live_offers SET active=true, version=version+2 WHERE restaurant_id=%s AND id=%s", psycopg.errors.CheckViolation),
+        ("UPDATE live_offers SET active=true, version=version+1 WHERE restaurant_id=%s AND id=%s", psycopg.errors.ForeignKeyViolation),
+    ):
+        with pytest.raises(exc), psycopg.connect(staff_runtime_url) as conn:
+            conn.execute(statement, (rid, oid))
+        assert state(postgres_database_url, rid) == before
+    # Even two direct edits in one transaction cannot skip an intermediate audit.
+    with pytest.raises(psycopg.errors.ForeignKeyViolation), psycopg.connect(staff_runtime_url) as conn:
+        conn.execute("UPDATE live_offers SET active=true, version=version+1 WHERE restaurant_id=%s AND id=%s", (rid, oid))
+        conn.execute("UPDATE live_offers SET active=false, version=version+1 WHERE restaurant_id=%s AND id=%s", (rid, oid))
+        conn.execute("INSERT INTO live_offer_audit (restaurant_id,offer_id,version,actor) VALUES (%s,%s,3,'synthetic')", (rid, oid))
+    assert state(postgres_database_url, rid) == before
+    assert client.put(path(rid, oid), headers=h, json=body(1, active=True)).status_code == 200
+    rows, audit, _ = state(postgres_database_url, rid)
+    assert rows[0]["version"] == 2 and [a["version"] for a in audit] == [1, 2]
+
+
 def test_concurrent_edit_and_duplicate_race(client, auth, tenants, postgres_database_url):
     rid, oid = tenants["a"], str(uuid4())
     h = auth(tenants["owner"])

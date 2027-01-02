@@ -35,7 +35,7 @@ def test_expected_inventory_matches_runbook_checksums():
         "cd57f30fd2db9b37bac939bb3ecf7654065e63d94fd62bacbe557351b6a21b92"
     )
     assert expected["012_live_promotions.sql"] == (
-        "6dd84e5ef37d20aba0d949cbfcc08b9fde57b7676c002ea186c656035f191806"
+        "30a6c5d6cf315abb74a71d1ac5dfba0b7b62fddbe0f81b5c815a40e3ff3b70ab"
     )
 
 

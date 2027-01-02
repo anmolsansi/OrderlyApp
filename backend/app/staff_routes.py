@@ -256,14 +256,17 @@ def restaurant_offers(rid: str, request: Request, response: Response,
     response.headers["Cache-Control"] = "no-store"
     # Direct backend enforces the same query allowlist as the gateway.
     query = request.query_params
+    for key in query:
+        if key not in ("limit", "cursor") or len(query.getlist(key)) != 1:
+            raise invalid([key])
+    raw = query.get("limit", "50")
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 3 or not 1 <= int(raw) <= 100:
+        raise invalid(["limit"])
+    cursor = query.get("cursor")
+    if cursor is not None and (not cursor or len(cursor) > 2048):
+        raise invalid(["cursor"])
     with staff_connection() as conn:
-        for key in query:
-            if key not in ("limit", "cursor") or len(query.getlist(key)) != 1:
-                raise invalid([key])
-        raw = query.get("limit", "50")
-        if not raw.isascii() or not raw.isdecimal() or len(raw) > 3:
-            raise invalid(["limit"])
-        return list_offers(conn, principal, rid, int(raw), query.get("cursor"))
+        return list_offers(conn, principal, rid, int(raw), cursor)
 
 
 @router.get("/restaurants/{rid}/offers/{offer_id}", response_model=Offer)

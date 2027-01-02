@@ -37,9 +37,13 @@ CREATE TABLE live_offer_audit (
     offer_id UUID NOT NULL,
     version BIGINT NOT NULL CHECK (version > 0),
     actor TEXT NOT NULL,
+    previous_version BIGINT GENERATED ALWAYS AS (CASE WHEN version > 1 THEN version - 1 END) STORED,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (restaurant_id, offer_id, version),
-    FOREIGN KEY (restaurant_id, offer_id) REFERENCES live_offers(restaurant_id, id) ON DELETE RESTRICT
+    FOREIGN KEY (restaurant_id, offer_id) REFERENCES live_offers(restaurant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (restaurant_id, offer_id, previous_version)
+        REFERENCES live_offer_audit(restaurant_id, offer_id, version)
+        DEFERRABLE INITIALLY DEFERRED
 );
 CREATE TRIGGER live_offer_audit_immutable
     BEFORE UPDATE OR DELETE ON live_offer_audit
@@ -47,5 +51,36 @@ CREATE TRIGGER live_offer_audit_immutable
 CREATE TRIGGER live_offer_audit_no_truncate
     BEFORE TRUNCATE ON live_offer_audit
     FOR EACH STATEMENT EXECUTE FUNCTION live_reject_history_mutation();
+
+-- Enforce one audit record for every current version at commit. Insert the
+-- offer before its audit row; the audit predecessor FK prevents skipped history.
+ALTER TABLE live_offers ADD CONSTRAINT live_offers_current_audit_fk
+    FOREIGN KEY (restaurant_id, id, version)
+    REFERENCES live_offer_audit(restaurant_id, offer_id, version)
+    DEFERRABLE INITIALLY DEFERRED;
+
+-- Rule edits must advance exactly one version. Consumption-only updates are
+-- deliberately separate (future redemption owner); no elevated function rights.
+CREATE FUNCTION live_check_offer_version() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF ROW(NEW.code, NEW.starts_at, NEW.ends_at, NEW.min_subtotal_minor,
+           NEW.percent_bps, NEW.max_discount_minor, NEW.max_redemptions, NEW.active)
+       IS DISTINCT FROM
+       ROW(OLD.code, OLD.starts_at, OLD.ends_at, OLD.min_subtotal_minor,
+           OLD.percent_bps, OLD.max_discount_minor, OLD.max_redemptions, OLD.active) THEN
+        IF NEW.version <= OLD.version OR NEW.version - OLD.version <> 1 THEN
+            RAISE EXCEPTION 'offer rule edit requires next version' USING ERRCODE = '23514';
+        END IF;
+    ELSIF NEW.version <> OLD.version THEN
+        RAISE EXCEPTION 'offer version requires rule edit' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER live_offer_version_guard
+    BEFORE UPDATE ON live_offers
+    FOR EACH ROW EXECUTE FUNCTION live_check_offer_version();
+REVOKE ALL ON FUNCTION live_check_offer_version() FROM PUBLIC;
 
 REVOKE ALL ON live_offers, live_redemptions, live_offer_audit FROM PUBLIC;

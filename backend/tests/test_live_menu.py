@@ -874,7 +874,7 @@ def test_migration_011_upgrades_from_010_idempotently(postgres_database_url):
             mig_row = conn.execute("SELECT checksum_sha256 FROM schema_migrations WHERE version='011_live_menu_items.sql'").fetchone()
             assert mig_row["checksum_sha256"] == "cd57f30fd2db9b37bac939bb3ecf7654065e63d94fd62bacbe557351b6a21b92"
             promotion_row = conn.execute("SELECT checksum_sha256 FROM schema_migrations WHERE version='012_live_promotions.sql'").fetchone()
-            assert promotion_row["checksum_sha256"] == "6dd84e5ef37d20aba0d949cbfcc08b9fde57b7676c002ea186c656035f191806"
+            assert promotion_row["checksum_sha256"] == "30a6c5d6cf315abb74a71d1ac5dfba0b7b62fddbe0f81b5c815a40e3ff3b70ab"
     finally:
         with psycopg.connect(admin_url, autocommit=True) as admin:
             admin.execute(

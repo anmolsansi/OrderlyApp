@@ -13,7 +13,7 @@ def assert_staff_runtime_role(conn):
           AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                           WHERE n.nspname = 'public' AND c.relname IN ('live_membership_audit', 'live_restaurants', 'restaurants', 'menu_items', 'live_menu_items', 'live_tables', 'live_offers', 'live_offer_audit', 'live_redemptions') AND c.relowner = r.oid)
           AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                          WHERE n.nspname = 'public' AND p.proname = 'live_reject_history_mutation' AND p.proowner = r.oid)
+                          WHERE n.nspname = 'public' AND p.proname IN ('live_reject_history_mutation', 'live_check_offer_version') AND p.proowner = r.oid)
           AND NOT has_table_privilege(current_user, 'public.live_membership_audit', 'DELETE,TRUNCATE,TRIGGER')
           AND NOT has_any_column_privilege(current_user, 'public.live_membership_audit', 'UPDATE')
           AND has_table_privilege(current_user, 'public.live_membership_audit', 'INSERT')
