@@ -49,6 +49,7 @@ Verified locally against `backend/migrations/*.sql` and PostgreSQL `schema_migra
 | 10 | `010_staff_audit_truncate.sql` | `7364c3cb3def01e289f62417ff545e022967fe7563dadd97e4500151df4614dd` | **Missing** |
 | 11 | `011_live_menu_items.sql` | `cd57f30fd2db9b37bac939bb3ecf7654065e63d94fd62bacbe557351b6a21b92` | **Expected missing (merged in RS-10 PR `#105` `f40677e`; not yet independently re-verified against hosted Neon)** — `#99` pending plan now expects `007`–`011` |
 | 12 | `012_live_promotions.sql` | `30a6c5d6cf315abb74a71d1ac5dfba0b7b62fddbe0f81b5c815a40e3ff3b70ab` | **Expected missing (RS-16 PR #121 merged; no hosted verification or application)** — checked-in inventory extends to `012`; all #99 Gates A–D and separate production approval remain mandatory. |
+| 13 | `013_live_offer_audit_guard.sql` | `08e3cf8e7152142d4014eadf5d7eb3ead7ed8a7ee92477c33129277b2db50a04` | **Pending separate hosted authorization** — synthetic-only audit integrity hardening; no hosted application or verification. |
 
 `001`–`006` stored checksums are `NULL` because the ledger pre-dates the checksum column, not because drift was detected: `migrate.py` backfills them from the exact reviewed files on the first authorized run and aborts if any non-null checksum differs.
 

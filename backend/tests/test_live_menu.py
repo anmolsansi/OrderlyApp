@@ -853,7 +853,7 @@ def test_migration_011_upgrades_from_010_idempotently(postgres_database_url):
             conn.execute("INSERT INTO menu_items (id, restaurant_id, name, description, price_cents, image_emoji) VALUES ('m1','r1','Curry','Hot',999,'🍛')")
             conn.execute("INSERT INTO live_restaurants (restaurant_id, brand_label) VALUES ('r1','Old Brand')")
 
-        # Upgrade the exact historical 001..010 baseline through 011 and 012; rerun via migrate.py CLI.
+        # Upgrade the exact historical 001..010 baseline through 011, 012 and 013; rerun via migrate.py CLI.
         env = dict(os.environ, DATABASE_URL=temp_url)
         for _ in range(2):
             run = subprocess.run(
@@ -867,7 +867,7 @@ def test_migration_011_upgrades_from_010_idempotently(postgres_database_url):
             assert run.returncode == 0, run.stderr
 
         with psycopg.connect(temp_url, row_factory=dict_row) as conn:
-            assert conn.execute("SELECT count(*) AS n FROM schema_migrations").fetchone()["n"] == 12
+            assert conn.execute("SELECT count(*) AS n FROM schema_migrations").fetchone()["n"] == 13
             assert conn.execute("SELECT count(*) AS n FROM restaurants WHERE id='r1'").fetchone()["n"] == 1
             assert conn.execute("SELECT price_cents FROM menu_items WHERE id='m1'").fetchone()["price_cents"] == 999
             assert conn.execute("SELECT brand_label FROM live_restaurants WHERE restaurant_id='r1'").fetchone()["brand_label"] == "Old Brand"
@@ -875,6 +875,8 @@ def test_migration_011_upgrades_from_010_idempotently(postgres_database_url):
             assert mig_row["checksum_sha256"] == "cd57f30fd2db9b37bac939bb3ecf7654065e63d94fd62bacbe557351b6a21b92"
             promotion_row = conn.execute("SELECT checksum_sha256 FROM schema_migrations WHERE version='012_live_promotions.sql'").fetchone()
             assert promotion_row["checksum_sha256"] == "30a6c5d6cf315abb74a71d1ac5dfba0b7b62fddbe0f81b5c815a40e3ff3b70ab"
+            audit_row = conn.execute("SELECT checksum_sha256 FROM schema_migrations WHERE version='013_live_offer_audit_guard.sql'").fetchone()
+            assert audit_row["checksum_sha256"] == "08e3cf8e7152142d4014eadf5d7eb3ead7ed8a7ee92477c33129277b2db50a04"
     finally:
         with psycopg.connect(admin_url, autocommit=True) as admin:
             admin.execute(

@@ -24,7 +24,7 @@ public_summary = _preflight.public_summary
 
 def test_expected_inventory_matches_runbook_checksums():
     expected = expected_migrations()
-    assert len(expected) == 12
+    assert len(expected) == 13
     assert expected["001_initial.sql"] == (
         "ba789aee0e188be2264cf54ffd2a5a48c7b53feded6805e6c487c3f74e1eeaa3"
     )
@@ -37,6 +37,7 @@ def test_expected_inventory_matches_runbook_checksums():
     assert expected["012_live_promotions.sql"] == (
         "30a6c5d6cf315abb74a71d1ac5dfba0b7b62fddbe0f81b5c815a40e3ff3b70ab"
     )
+    assert expected["013_live_offer_audit_guard.sql"] == "08e3cf8e7152142d4014eadf5d7eb3ead7ed8a7ee92477c33129277b2db50a04"
 
 
 def test_compare_ledger_detects_missing_drift_null_and_extra():
