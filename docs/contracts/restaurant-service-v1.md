@@ -518,8 +518,7 @@ Snapshot JSON is strictly validated, containing campaign version/channel/content
 
 ##### CON-16 — Store owner-defined public promotion rules
 
-- **Provider / source-of-truth owner:** RS-16 (promotions); source: **CREATE** `backend/migrations/012_live_promotions.sql`.
-- **Provider evidence:** PR #121 merged at `178f6f40094be1d3564140e35fb86c3ae0aaedd7`; integrated CI 53270225818 passed 7/7. Scoped provider acceptance remains blocked on the exact-head Graphify review, which was not run before merge. CON-16 is NOT FROZEN; see [RS-16 evidence and downstream requirements](../qa/rs16-execution-and-handoff.md).
+- **Provider / source-of-truth owner:** RS-16 (promotions); source: **CREATE** `backend/migrations/010_live_promotions.sql`.
 - **Consumers:** RS-17, RS-24, RS-27, RS-28, RS-66.
 - **Type:** schema/API/function/config boundary as specified below.
 - **Inputs / outputs / constraints:** CON-16: DB-D promotions; owner GET/PUT /v1/live/staff/restaurants/{rid}/offers/{id}. PUT {expected_version,code,starts_at,ends_at,min_subtotal_minor,percent_bps,max_discount_minor,max_redemptions,active}->Offer. GET .../offers returns {offers:Offer[]} sorted by starts_at descending then ID; bounded to 100 with opaque next_cursor or null and limit1–100 default50. PUT creates with expected_version=0 (201), edits require current version (200). Code normalized uppercase ASCII [A-Z0-9-]{3,32}; percent1–10000 basis points; dates UTC start<end; positive cap and max_redemptions. One rule per restaurant/code; public transferable code.
@@ -1552,3 +1551,7 @@ RS-40 PR #115 merged at `3ba5cfd533b23258456b866d860973d10f785975`, [integrated 
 ## RS-13 scoped CON-13 catalog provider acceptance — 2027-01-02
 
 Implemented at `d470265a50eca28242c0eab921e1d21b1bd83007` ([PR #117](https://github.com/anmolsansi/OrderlyApp/pull/117), [CI 53260661488](https://github.com/anmolsansi/OrderlyApp/actions/runs/53260661488) 7/7). [Evidence, exact wire behavior and downstream tests](../qa/rs13-execution-and-handoff.md). Owner-approved default-deny explicit JSON discovery allowlist independent of ordering; synthetic demo scope requires exact verified guest owner; server-derived hours and read-only coherent version/items snapshot, no DTO or fixture registry amendment. CON-13 NOT FROZEN and not released to downstream runtime consumers. All hosted and commercial gates remain.
+
+### RS-16 provider implementation evidence — 2027-01-02
+
+The original RS-01 registry above remains verbatim. The planned CON-16 migration number 010 is occupied by the historical staff-audit migration; the implemented additive promotion migration is `012_live_promotions.sql` (PR #121, merged at `178f6f40094be1d3564140e35fb86c3ae0aaedd7`). Integrated CI 53270225818 passed all seven required jobs. Scoped provider acceptance remains blocked on the exact-head Graphify review, which was not run before merge. CON-16 is NOT FROZEN; see [RS-16 evidence and downstream requirements](../qa/rs16-execution-and-handoff.md). This is an evidence annotation, not a wire-contract amendment or consumer dispatch authorization.
