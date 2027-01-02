@@ -184,6 +184,7 @@ test('unknown member and last owner are definitive rejections; membership action
   await add.getByRole('checkbox',{name:/Confirm this membership/}).check();
   await add.getByRole('button',{name:'Add member'}).click();
   await expect(add.getByText('Verified subject or target not found.')).toBeVisible();
+  await expect(add.getByRole('textbox',{name:'Verified Clerk subject'})).toHaveValue('clerk-unknown');
   const edit=page.getByRole('form',{name:'Edit member clerk-owner'});
   await edit.getByRole('checkbox',{name:'Active'}).uncheck();
   await edit.getByRole('checkbox',{name:/Confirm this membership/}).check();
@@ -407,3 +408,62 @@ test('verified staff member can be added, role changed and revoked with explicit
   await expect(member.getByRole('checkbox',{name:'Active'})).not.toBeChecked();
   expect(operations).toEqual([{expected_version:0,role:'order_staff',active:true},{expected_version:1,role:'cashier',active:true},{expected_version:2,role:'cashier',active:false}]);
 });
+
+// The real provider masks revoked membership as 404, not only 401/403.
+for (const trigger of ['Refresh settings','Refresh tables','Refresh staff memberships','Save settings','Add member','Review latest table','Check unresolved operation'] as const) {
+  test('external owner revocation clears the private workspace: '+trigger, async ({page}) => {
+    let revoked=false;
+    let uncertain=false;
+    let ownerCalls=0;
+    const owner={restaurant_id:'r-demo',clerk_user_id:'user_sessionA',role:'owner',active:true,version:1};
+    const table={id:'00000000-0000-4000-8000-000000000050',restaurant_id:'r-demo',label:'Private table',active:true,version:1,url:'/r/r-demo?table=00000000-0000-4000-8000-000000000050'};
+    await page.route('**/api/orderly/live/staff/restaurants/r-demo/**',route=>{
+      ownerCalls++;
+      const path=new URL(route.request().url()).pathname;
+      if(revoked)return route.fulfill({status:404,json:{error:{code:'not_found',message:'Not found',fields:[],request_id:'synthetic'}}});
+      if(trigger==='Review latest table'&&route.request().method()==='PUT')return route.fulfill({status:409,json:{error:{code:'version_conflict',message:'Conflict',fields:[],request_id:'synthetic'}}});
+      if(uncertain&&route.request().method()==='PUT')return route.fulfill({status:503,json:{error:{code:'storage_unavailable',message:'Unavailable',fields:[],request_id:'synthetic'}}});
+      if(path.endsWith('/settings'))return route.fulfill({json:settings});
+      if(path.endsWith('/tables'))return route.fulfill({json:{tables:[table]}});
+      return route.fulfill({json:{memberships:[owner]}});
+    });
+    await mount(page,[{restaurant_id:'r-demo',role:'owner',version:1}]);
+    await page.route('**/api/orderly/live/staff/memberships',route=>route.fulfill({json:{memberships:revoked?[]:[{restaurant_id:'r-demo',role:'owner',version:1}]}}));
+    await page.getByRole('button',{name:'r-demo (Owner)'}).click();
+    const name=page.getByRole('textbox',{name:'Restaurant name'});
+    await expect(name).toHaveValue(settings.name);
+    await expect(page.getByRole('form',{name:'Edit table Private table'})).toBeVisible();
+    await expect(page.getByRole('form',{name:'Edit member user_sessionA'})).toBeVisible();
+    if(trigger==='Add member'){
+      const add=page.getByRole('form',{name:'Add verified member'});
+      await add.getByRole('textbox',{name:'Verified Clerk subject'}).fill('clerk-unknown');
+      await add.getByRole('checkbox',{name:/Confirm this membership/}).check();
+    }
+    if(trigger==='Review latest table'){
+      const editor=page.getByRole('form',{name:'Edit table Private table'});
+      await editor.getByRole('textbox',{name:'Table label'}).fill('Private draft');
+      await editor.getByRole('button',{name:'Save table'}).click();
+      await expect(editor.getByRole('button',{name:trigger})).toBeVisible();
+    }
+    if(trigger==='Save settings'||trigger==='Check unresolved operation')await name.fill('Private draft');
+    if(trigger==='Check unresolved operation'){
+      uncertain=true;
+      await page.getByRole('button',{name:'Save settings'}).click();
+      await expect(page.getByRole('button',{name:trigger})).toBeVisible();
+      await expect(page.getByText(/Save outcome uncertain/)).toBeVisible();
+    }
+    revoked=true;
+    await page.getByRole('button',{name:trigger,exact:true}).click();
+    await expect(page.getByText('You have no active restaurant memberships.')).toBeVisible();
+    await expect(name).toHaveCount(0);
+    await expect(page.getByRole('form',{name:'Edit table Private table'})).toHaveCount(0);
+    await expect(page.getByRole('region',{name:'Staff memberships'})).toHaveCount(0);
+    const pastCalls=ownerCalls;
+    await page.reload();
+    // Reload cannot reuse the revoked authority; the synthetic stand-in is runner-only.
+    await page.addStyleTag({content:readFileSync(resolve(process.cwd(),'app/globals.css'),'utf8')});
+    await page.addScriptTag({content:bundle});
+    await expect(page.getByText('You have no active restaurant memberships.')).toBeVisible();
+    expect(ownerCalls).toBe(pastCalls);
+  });
+}

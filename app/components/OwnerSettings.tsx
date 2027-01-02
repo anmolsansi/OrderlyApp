@@ -12,6 +12,21 @@ import { LiveFeedback, LiveSaveButton } from './LiveShell';
 
 const api = createLiveApi();
 
+// The provider deliberately returns not_found for absent/revoked membership.
+// Root owner settings and collection requests have no separate entity target.
+const rootScopeDenied = (code: string) => ['staff_auth_required', 'permission_denied', 'not_found'].includes(code);
+
+async function confirmOwnerAfterTargetNotFound(rid: string, staff: NonNullable<ReturnType<typeof useStaffAccess>>, signal: AbortSignal) {
+  // An individual target may really be absent (including an unverified subject).
+  // A successful owner-only root read proves current authority without exposing
+  // target existence; any failed verification clears the private workspace.
+  try {
+    const access = await api.getSettings(rid, staff.getFreshAccess, signal);
+    if (!signal.aborted && access.ok) return true;
+  } catch { /* Unable to verify: fail closed. */ }
+  return false;
+}
+
 /** The URL identifies the requested restaurant, not the staff authority. */
 export function OwnerSettingsScreen({ restaurantId }: { restaurantId: string }) {
   return <main><StaffSessionController requestedRestaurant={restaurantId} signIn={<SignIn routing="hash" withSignUp={false} />}>
@@ -75,13 +90,13 @@ function useOwnerRecovery(rid:string) {
     // proves the old version cannot commit in future, not who performed a write.
     if(record.operation==='settings') {
       const result=await api.getSettings(rid,staff.getFreshAccess);
-      if(!result.ok && ['staff_auth_required','permission_denied'].includes(result.error.code)){staff.invalidateAccess();return null;}
+      if(!result.ok && rootScopeDenied(result.error.code)){staff.invalidateAccess();return null;}
       if(!result.ok || await recoveryHash(rid)!==record.targetHash || result.data.version<=record.expectedVersion)return null;
       const v=result.data;
       return 'Settings version '+v.version+' · '+v.name+' · '+v.brandLabel+' · '+(v.isOpen?'Open':'Closed')+' · Hours: '+(v.hours.map(h=>days[h.day-1]+' '+clock(h.opensMinute)+'–'+clock(h.closesMinute)).join(', ')||'None');
     }
     const result=record.operation==='table'?await api.getTables(rid,staff.getFreshAccess):await api.getMembers(rid,staff.getFreshAccess);
-    if(!result.ok){if(['staff_auth_required','permission_denied'].includes(result.error.code))staff.invalidateAccess();return null;}
+    if(!result.ok){if(rootScopeDenied(result.error.code))staff.invalidateAccess();return null;}
     for(const row of result.data) {
       if(await recoveryHash('id' in row?row.id:row.subject)===record.targetHash && row.version>record.expectedVersion)
         return ('id' in row?'Table '+row.label:'Member '+row.subject)+' · Version '+row.version+' · '+(row.active?'Active':'Inactive')+('role' in row?' · '+row.role:'');
@@ -141,7 +156,7 @@ function SettingsRead({ restaurantId, getFreshAccess, fence, markDirty }: { mark
     void (async () => {
       try {
         const value = await api.getSettings(restaurantId, () => accessRef.current(), controller.signal);
-        if (!controller.signal.aborted) {setResult({ attempt, epoch:fence.refreshEpoch, value });if(value.ok)setLastGood(value.data);else if(['staff_auth_required','permission_denied'].includes(value.error.code)){setLastGood(null);invalidateRef.current();}}
+        if (!controller.signal.aborted) {setResult({ attempt, epoch:fence.refreshEpoch, value });if(value.ok)setLastGood(value.data);else if(rootScopeDenied(value.error.code)){setLastGood(null);invalidateRef.current();}}
       } catch {
         if (!controller.signal.aborted) setResult({ attempt, epoch:fence.refreshEpoch, value: { ok: false, error: { code: 'invalid_request', message: 'Unable to load restaurant settings.', fields: [], kind: 'definitive' } } });
       }
@@ -236,7 +251,7 @@ function SettingsForm({ initial, fence, markDirty, readUnavailable }: { readUnav
         else { if(!fence.finish(marker)) {setRecovery('uncertain');setStatus('Save acknowledged, recovery record requires review.');return;} setServer(result.data); setDraft(toDraft(result.data)); setStatus('Settings saved.'); markDirty(false); }
       }
       else if (result.error.kind === 'uncertain') { setRecovery('uncertain'); setStatus('Save outcome uncertain. Check the latest server state before making another change.'); }
-      else if (['staff_auth_required', 'permission_denied'].includes(result.error.code)) { fence.finish(marker);setDenied(true);staff.invalidateAccess(); }
+      else if (rootScopeDenied(result.error.code)) { fence.finish(marker);setDenied(true);staff.invalidateAccess(); }
       else if (!fence.finish(marker)) {setRecovery('uncertain');setStatus('Recovery record requires review.');}
       else if (result.error.code === 'version_conflict') { setRecovery('conflict'); setStatus('Settings changed since review. Your draft is preserved. Review the latest server state.'); }
       else { setErrors(result.error.fields.length ? result.error.fields.map(field => ({ field_id: fieldId(field, draft.hours.length), message: result.error.message })) : [{ field_id: '', message: result.error.message }]); setErrorEpoch(n => n + 1); setSubmitted(true); }
@@ -251,7 +266,7 @@ function SettingsForm({ initial, fence, markDirty, readUnavailable }: { readUnav
     try {
       const result = await api.getSettings(server.id, staff.getFreshAccess, signal);
       if (signal.aborted) return;
-      if (!result.ok) { if (['staff_auth_required', 'permission_denied'].includes(result.error.code)) {setDenied(true);staff.invalidateAccess();} else setStatus(result.error.message); return; }
+      if (!result.ok) { if (rootScopeDenied(result.error.code)) {setDenied(true);staff.invalidateAccess();} else setStatus(result.error.message); return; }
       if (result.data.version < server.version || (recovery === 'uncertain' && result.data.version === server.version)) { setStatus('The original outcome is still uncertain. No new save is permitted.'); return; }
       setServer(result.data); setRecovery('review'); setStatus('Latest settings loaded. Compare them with your preserved draft before saving.');
     } catch { if (!signal.aborted) setStatus('Unable to check latest settings. Try again.'); }
@@ -311,7 +326,7 @@ function OwnerEntitySection({rid,operation,fence,markDirty}:{rid:string;operatio
       if(controller.signal.aborted)return;
       setLoading(false);setLoadedEpoch(fence.refreshEpoch);
       if(result.ok){setRows(result.data);setError('');}
-      else {setError(result.error.message);if(['staff_auth_required','permission_denied'].includes(result.error.code)){setDenied(true);setRows(null);invalidateRef.current();}}
+      else {setError(result.error.message);if(rootScopeDenied(result.error.code)){setDenied(true);setRows(null);invalidateRef.current();}}
     }).catch(()=>{if(!controller.signal.aborted){setLoading(false);setError('Unable to load records.');}});
     return()=>controller.abort();
   },[rid,operation,attempt,fence.refreshEpoch]);
@@ -388,9 +403,19 @@ function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavail
         if(selfRevoked)staff.invalidateAccess();
       } else if(result.error.kind==='uncertain') {setReview(true);setStatus('Save outcome uncertain. Check the unresolved operation.');}
       else if(['staff_auth_required','permission_denied'].includes(result.error.code)){fence.finish(marker);setDenied(true);staff.invalidateAccess();}
+      else if(result.error.code==='not_found'){
+        // This rejection is definitive but may indicate revoked actor scope.
+        // Keep the fence while checking authority and preserve the draft only
+        // for an owner confirmed by a fresh root read.
+        if(!await confirmOwnerAfterTargetNotFound(rid,staff,signal)){if(!signal.aborted){fence.finish(marker);setDenied(true);staff.invalidateAccess();}return;}
+        if(signal.aborted)return;
+        if(!fence.finish(marker)){setReview(true);setStatus('Recovery record requires review.');return;}
+        if(!initial)reserveTarget?.(null);
+        reject(operation==='table'?prefix+'-label':prefix+'-subject','Verified subject or target not found.');
+      }
       else if(!fence.finish(marker)){setReview(true);setStatus('Recovery record requires review.');}
       else if(result.error.code==='version_conflict'){setReview(true);setStatus('Changed since review. Check current server values; your draft is preserved.');}
-      else {if(!initial)reserveTarget?.(null);reject(operation==='table'?prefix+'-label':prefix+'-subject',result.error.code==='last_owner'?'At least one active owner is required.':result.error.code==='label_conflict'?'Table label already exists.':result.error.code==='not_found'?'Verified subject or target not found.':result.error.message);}
+      else {if(!initial)reserveTarget?.(null);reject(operation==='table'?prefix+'-label':prefix+'-subject',result.error.code==='last_owner'?'At least one active owner is required.':result.error.code==='label_conflict'?'Table label already exists.':result.error.message);}
     }catch{if(!signal.aborted){setReview(true);setStatus('Unable to confirm save. Check the unresolved operation.');}}
     finally{busy.current=false;if(!signal.aborted)setPending(false);}
   }
@@ -402,7 +427,13 @@ function EntityEditor({rid,operation,initial,fence,markDirty,onSaved,listUnavail
       const result=operation==='table'?await api.getTable(rid,target,staff.getFreshAccess,signal):await api.getMember(rid,target,staff.getFreshAccess,signal);
       if(signal.aborted)return;
       if(result.ok&&(base?.version??0)<=result.data.version){setReviewRow(result.data);setReview(true);setConfirmed(false);setStatus('Current server version loaded; compare with your draft before saving.');}
-      else {if(!result.ok&&['staff_auth_required','permission_denied'].includes(result.error.code))staff.invalidateAccess();setStatus('Unable to confirm current server version. No save permitted.');}
+      else {
+        if(!result.ok){
+          if(['staff_auth_required','permission_denied'].includes(result.error.code))staff.invalidateAccess();
+          else if(result.error.code==='not_found'&&!await confirmOwnerAfterTargetNotFound(rid,staff,signal)){if(!signal.aborted)staff.invalidateAccess();return;}
+        }
+        if(!signal.aborted)setStatus('Unable to confirm current server version. No save permitted.');
+      }
     }catch{if(!signal.aborted)setStatus('Unable to review current server values.');}
     finally{busy.current=false;if(!signal.aborted)setPending(false);}
   }
